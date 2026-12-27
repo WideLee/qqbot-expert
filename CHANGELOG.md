@@ -2,6 +2,15 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.1.1] - 2026-12-27
+
+### Changed
+- **依赖升级**：`@qqbot/starter` 升级 `vite` 至 `^7.1.11`（实装 `7.3.8`）及 `@vitejs/plugin-react` 至 `^5.1.4`（`npm audit` 0 vulnerabilities）。
+- **Skill 沟通体验优化**：`skills/qqbot-dev/SKILL.md` 与 WorkBuddy 专家规范强化“全过程零黑话、静默干活、里程碑大白话报进度”（覆盖工具调用间的过渡旁白），附 ❌/✅ 正反示例；`packages/starter/AGENTS.md` 新增 `BotModule` / `ModuleContext` / `KeyboardButton` 内部速查表。
+
+### Fixed
+- **Windows E2E Keep-Alive 竞态**：`packages/starter/server/index.ts` 将 `keepAliveTimeout` / `headersTimeout` 提升至 `65s` / `66s`，`modules/group-summary/src/e2e.ts` 海报请求显式 `Connection: close`，`cli-e2e.ts` 失败日志补充输出 `err.cause`。
+
 ## [0.1.0] - 2026-12-27
 
 ### Added

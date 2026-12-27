@@ -1,6 +1,6 @@
 {
   "name": "qqbot-dev-expert",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "QQ 机器人全栈开发专家：面向零基础用户与开发者，用大白话从一句话需求做出带配套管理后台、经过本地仿真验证的 QQ 机器人（支持群聊总结与海报、按钮投票、流式陪聊、可选 CloudBase 一键上云）。",
   "author": {
     "name": "QQBotExpert"
