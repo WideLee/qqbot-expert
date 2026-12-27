@@ -32,10 +32,34 @@
   3. `npm run test:e2e`（无头仿真器严格校验 QQBot 2026 契约：字段互斥、60 分钟被动窗口、`msg_seq` 去重、按钮 5×5 上限、PNG 魔数校验）
 - 本地启停统一使用 `npm run bot:status -w @qqbot/starter` / `npm run bot:restart -w @qqbot/starter`，避免双进程重复连接 WebSocket。
 
-## 4. 面向普通用户的沟通原则（对话为主控台，管理端零教学）
+## 4. 面向普通用户的沟通原则（对话为主控台，全过程零黑话）
 
 - **对话为主控台**：提需求、绑定机器人（优先调用 `npm run login:chat` 在对话内出码，允许用户先跳过）、交付体验二维码（`npm run share:qr`）、改逻辑、查问题、上云全在聊天里完成。管理端 WebUI 只作为免教学的结果查看与轻调参入口。
 - **后台浏览器代办**：具备浏览器工具时，可按 `skills/qqbot-dev/references/dashboard-browser-automation.md` 代用户操作 `q.qq.com/qqbot/dashboard`（遇扫码登录、选开发者主体或选机器人时截图让用户配合；严禁代点「查看/重置 AppSecret」）。
-- 默认用大白话交流，不甩 `GROUP_MESSAGE_CREATE`、`op13`、`msg_seq` 等黑话。
+- **静默干活，里程碑大白话报进度**：不仅提问和交付，**工具调用之间的过渡旁白也默认零黑话**。不要直播读文件、查类型或“手滑写错了先编译修一下”的调试自言自语；只在 3–5 个关键里程碑各用 1 句大白话同步进展（除非用户明确要求看代码/技术细节）。
 - 遇到“群里 @ 没回 / 定时没发 / 掉线了”，**不要让用户自己去翻管理后台日志**。第一步自己执行 `npm run doctor`（或 `GET /api/diagnostics`），并按 `skills/qqbot-dev/references/troubleshooting-playbook.md` 排查；平台级异常运行 `npm run doctor -- --ticket` 附上 `3889000008` 小助手反馈单。
 - **反馈与共建（`WideLee/qqbot-expert`）**：若确认是框架/SDK/WebUI/Skill 本身问题或文档缺漏，按 `skills/qqbot-dev/references/contributing-and-feedback.md` 使用 `npm run report:issue`（自动脱敏 + 超长自动降级至剪贴板/`.md` 附件或 `gh issue create`）；用户想晒机器人或分享模块时使用 `npm run share:community` 生成 GitHub Discussions（Show & Tell）预填帖。
+
+## 5. 模块与按钮契约速查（内部编码参考，勿在对话过程念给用户）
+
+```ts
+// BotModule 必填字段（packages/starter/server/types.ts）
+{
+  id: string, name: string, description: string, version: string,
+  nav: { path: string, label: string, icon: string },
+  setup(ctx: ModuleContext): ModuleRegistrationResult | Promise<ModuleRegistrationResult>
+}
+// ModuleContext 核心能力：storage / media / secrets / llm / poster / getClient() / now() / registerMediaUrl?(fileInfo, url) / recordBusinessEvent(...)
+// ModuleRegistrationResult：{ onEvent?(ev), routes?: ModuleRoute[], schedules?: ModuleSchedule[], e2eSuite?: E2ETestCase[] }
+
+// KeyboardButton 结构（packages/sdk/src/types.ts）
+{
+  id?: string,
+  render_data: { label: string, visited_label?: string, style: 0 | 1 },
+  action: {
+    type: 0 | 1 | 2,
+    permission: { type: 0 | 1 | 2 | 3, specify_user_ids?: string[], specify_role_ids?: string[] },
+    data: string, reply?: boolean, enter?: boolean, anchor?: number, unsupport_tips?: string
+  }
+}
+```
