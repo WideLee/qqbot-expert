@@ -1017,6 +1017,9 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
     }
   });
 
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
   return {
     server,
     url: '',

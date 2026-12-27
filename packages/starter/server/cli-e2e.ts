@@ -44,6 +44,9 @@ async function main(): Promise<void> {
       failed += 1;
       console.error(`  FAIL  ${label}`);
       console.error(`        ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+      if (err instanceof Error && 'cause' in err && err.cause) {
+        console.error(`        cause: ${err.cause instanceof Error ? err.cause.stack ?? err.cause.message : String(err.cause)}`);
+      }
     }
   }
 

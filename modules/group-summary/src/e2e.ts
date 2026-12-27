@@ -61,7 +61,9 @@ export function createGroupSummaryE2ESuite(): E2ETestCase[] {
         assert.ok((payload.totalTokens ?? 0) > 0, 'Expected non-zero totalTokens');
 
         // Verify poster URL is served by HTTP server with image/png
-        const posterRes = await fetch(`${ctx.baseUrl}${payload.posterUrl}`);
+        const posterRes = await fetch(`${ctx.baseUrl}${payload.posterUrl}`, {
+          headers: { Connection: 'close' },
+        });
         assert.equal(posterRes.status, 200);
         assert.equal(posterRes.headers.get('content-type'), 'image/png');
         const httpPng = Buffer.from(await posterRes.arrayBuffer());
