@@ -1,0 +1,45 @@
+title: "[模块] "
+labels: ["module", "show-and-tell"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 🔒 **发布前提醒**：确认模块代码与文档中**不包含**任何硬编码密钥、`local/secrets.json` 或真实群聊数据。
+
+  - type: input
+    id: module_id
+    attributes:
+      label: 模块名称与 ID
+      placeholder: 例如：群投票管家 (group-poll)
+    validations:
+      required: true
+
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 核心功能与适用场景
+      placeholder: 简述模块能力、群内指令与管理端页面包含什么。
+    validations:
+      required: true
+
+  - type: input
+    id: repo_url
+    attributes:
+      label: 模块仓库 / PR 链接
+      placeholder: https://github.com/...
+    validations:
+      required: true
+
+  - type: textarea
+    id: toggles
+    attributes:
+      label: 需要群主打开的手机 QQ 权限开关
+      placeholder: 例如：仅需 @ 触发 / 需要「获取群内全部消息」/ 需要「机器人主动在群聊内发言」
+    validations:
+      required: true
+
+  - type: textarea
+    id: ai_prompt
+    attributes:
+      label: 一句话“让 AI 帮你装进项目”的提示词（可选）
+      placeholder: 请参考 <链接> 按照 modules/<id> 规范把这个模块接入我的 QQBot Starter 项目，并跑通 verify-project.mjs。

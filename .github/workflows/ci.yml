@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax-check .mjs scripts
+        run: |
+          for file in skills/qqbot-dev/scripts/*.mjs scripts/*.mjs distributions/workbuddy/*.mjs packages/starter/scripts/*.mjs; do
+            node --check "$file"
+          done
+
+      - name: Check tracked files for sensitive paths or leaked secrets
+        run: |
+          if git ls-files | grep -E '(^|/)local/|secrets\.json$|\.db(-wal|-shm)?$|miniprogram-clouddev-expert'; then
+            echo "::error::Forbidden local or sensitive file is tracked by git."
+            exit 1
+          fi
+          if git ls-files -z | xargs -0 grep -IEn '(sk-[a-zA-Z0-9_-]{24,}|gh[pousr]_[a-zA-Z0-9_]{24,})'; then
+            echo "::error::Possible hardcoded API key or GitHub token detected."
+            exit 1
+          fi
+
+      - name: Run full verification gate
+        run: node skills/qqbot-dev/scripts/verify-project.mjs
+
+      - name: Type-check Starter WebUI
+        run: npm exec -w @qqbot/starter -- tsc -p tsconfig.web.json --noEmit
+
+      - name: Verify bundled offline template freshness, zero leaks, and WorkBuddy parity
+        run: |
+          rm -rf /tmp/committed-template /tmp/fresh-template
+          mkdir -p /tmp/committed-template /tmp/fresh-template
+          tar -xzf skills/qqbot-dev/assets/starter-template.tar.gz -C /tmp/committed-template
+
+          npm run experts:sync
+          tar -xzf skills/qqbot-dev/assets/starter-template.tar.gz -C /tmp/fresh-template
+
+          if tar -tzf skills/qqbot-dev/assets/starter-template.tar.gz | grep -E 'node_modules/|/dist/|/local/|secrets\.json|\.db|miniprogram'; then
+            echo "::error::Sensitive or build artifacts leaked into starter-template.tar.gz."
+            exit 1
+          fi
+
+          if ! diff -rq /tmp/committed-template /tmp/fresh-template; then
+            echo "::error::Bundled starter-template.tar.gz is stale. Run 'npm run template:pack' and commit the updated archive."
+            exit 1
+          fi
+
+          diff -rq skills/qqbot-dev distributions/workbuddy/dist/qqbot-dev-expert/skills/qqbot-dev
+          rm -rf /tmp/committed-template /tmp/fresh-template
+
+      - name: Standalone Skill E2E smoke test
+        run: |
+          rm -rf /tmp/standalone-skill /tmp/standalone-app
+          cp -R skills/qqbot-dev /tmp/standalone-skill
+          node /tmp/standalone-skill/scripts/init-project.mjs --offline --dir /tmp/standalone-app
+
+          test ! -d /tmp/standalone-app/modules/group-summary
+          (cd /tmp/standalone-app && npm run verify)
+          (cd /tmp/standalone-app && npm run report:issue -- --json) | grep -q '"repo": "WideLee/qqbot-expert"'
+
+          mkdir -p /tmp/standalone-app/modules/demo /tmp/standalone-app/packages/starter/local
+          echo 'export const demo = 1;' > /tmp/standalone-app/modules/demo/index.ts
+          echo '{"keep":true}' > /tmp/standalone-app/packages/starter/local/secrets.json
+          node /tmp/standalone-skill/scripts/upgrade-base.mjs --offline --dir /tmp/standalone-app --skip-install
+          test -f /tmp/standalone-app/modules/demo/index.ts
+          grep -q '"keep":true' /tmp/standalone-app/packages/starter/local/secrets.json
+          ls -d /tmp/standalone-app/.qqbot-backup-* >/dev/null
+          rm -rf /tmp/standalone-skill /tmp/standalone-app
+
+  cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full verification gate
+        run: node skills/qqbot-dev/scripts/verify-project.mjs
+
+      - name: Cross-platform standalone offline init and report smoke test
+        run: |
+          APP_DIR="$RUNNER_TEMP/qqbot-xplat-app"
+          rm -rf "$APP_DIR"
+          node skills/qqbot-dev/scripts/init-project.mjs --offline --dir "$APP_DIR" --skip-install
+          (cd "$APP_DIR" && npm run report:issue -- --json) | grep -q '"repo": "WideLee/qqbot-expert"'
+          rm -rf "$APP_DIR"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build CloudRun Docker image (verify only)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packages/starter/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

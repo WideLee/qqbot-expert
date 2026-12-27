@@ -1,0 +1,23 @@
+{
+  "id": "group-summary",
+  "name": "群聊日报与总结海报",
+  "version": "0.1.0",
+  "description": "自动汇总群聊精华、生成可分享 PNG 海报，并提供各群统计、定时任务、Token 消耗与 Prompt 配置管理页。",
+  "requiredCapabilities": [
+    "GROUP_MESSAGE_CREATE",
+    "GROUP_AT_MESSAGE_CREATE",
+    "INTERACTION_CREATE",
+    "uploadGroupMedia",
+    "sendGroupMessage"
+  ],
+  "optionalCapabilities": [
+    "proactive_group_message"
+  ],
+  "businessEvents": [
+    "summary.created",
+    "poster.generated"
+  ],
+  "secrets": [
+    "group_summary_llm_api_key"
+  ]
+}

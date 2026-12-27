@@ -1,0 +1,50 @@
+name: 🐛 问题反馈（Bug Report）
+description: 报告 SDK、Starter、管理端 WebUI、脚本或 Skill 流程中的 Bug
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 💡 **提示**：如果是 QQ 平台侧接口故障（持续 `5xx`、封禁 `4914`/`4915`、白名单异常），请先运行 `npm run doctor -- --ticket` 反馈给 **QQ机器人开放平台小助手（QQ：`3889000008`）**。
+        >
+        > 可以直接运行 `npm run report:issue` 一键生成脱敏诊断信息（支持超长自动复制剪贴板或生成 `.md` 附件拖入下方）。
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 遇到了什么问题？
+      description: 用一两句话描述现象以及你原本期望的结果。
+      placeholder: 例如：运行 npm run start:starter 后打开系统设置页面报错……
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 简述你的操作步骤或触发该问题的命令/对话。
+      placeholder: |
+        1. 执行 ...
+        2. 点击 / 发送 ...
+        3. 出现 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏诊断报告（可选，推荐由 npm run report:issue 生成）
+      description: 如报告较长，可直接把生成的 `github-issue-report.md` 文件拖进这里作为附件。
+      placeholder: |
+        OS / Node 版本：
+        接入模式（mock / websocket / webhook）：
+        关键报错摘要：
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私与安全确认
+      options:
+        - label: 我已确认内容中**不包含** `AppSecret`、LLM API Key、`ADMIN_ACCESS_TOKEN`、`local/secrets.json` 或真实群聊正文。
+          required: true

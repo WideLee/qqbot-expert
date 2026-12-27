@@ -1,0 +1,27 @@
+name: 📚 QQBot 接口或文档缺漏
+description: 反馈官网新增接口、参数变化、文档错误或 Skill 踩坑补充
+title: "[Docs/API] "
+labels: ["documentation"]
+body:
+  - type: input
+    id: endpoint
+    attributes:
+      label: 相关接口 / 事件 / 文档页
+      placeholder: 例如：POST /v2/groups/{group_openid}/... 或 references/qqbot-2026-api.md
+    validations:
+      required: true
+
+  - type: textarea
+    id: detail
+    attributes:
+      label: 差异或缺失内容说明
+      description: 可以附上官网 Wiki 链接或实测行为差异。
+      placeholder: 官网实际返回字段为 ...，但目前 Skill/SDK 文档里写的是 ...
+    validations:
+      required: true
+
+  - type: input
+    id: wiki_url
+    attributes:
+      label: 官网文档链接（可选）
+      placeholder: https://bot.q.qq.com/wiki/develop/api-v2/...

@@ -1,0 +1,18 @@
+{
+  "owner": "WideLee",
+  "repo": "qqbot-expert",
+  "fullName": "WideLee/qqbot-expert",
+  "defaultBranch": "main",
+  "url": "https://github.com/WideLee/qqbot-expert",
+  "cloneUrl": "https://github.com/WideLee/qqbot-expert.git",
+  "issuesUrl": "https://github.com/WideLee/qqbot-expert/issues",
+  "newIssueUrl": "https://github.com/WideLee/qqbot-expert/issues/new",
+  "discussionsUrl": "https://github.com/WideLee/qqbot-expert/discussions",
+  "newDiscussionUrl": "https://github.com/WideLee/qqbot-expert/discussions/new",
+  "releasesApiUrl": "https://api.github.com/repos/WideLee/qqbot-expert/releases/latest",
+  "supportAssistant": {
+    "name": "QQ机器人开放平台小助手",
+    "uin": "3889000008",
+    "url": "https://bot.q.qq.com/s/uckE84ipNe"
+  }
+}

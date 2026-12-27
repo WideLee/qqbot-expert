@@ -1,0 +1,17 @@
+node_modules/
+dist/
+local/
+packages/*/local/
+.qqbot-local/
+.qqbot-backup-*/
+examples/miniprogram-clouddev-expert/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.tgz
+coverage/
+.env
+.env.local
+.DS_Store
+distributions/workbuddy/dist/

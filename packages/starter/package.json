@@ -1,0 +1,48 @@
+{
+  "name": "@qqbot/starter",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/server/index.js",
+  "exports": {
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    },
+    "./types": {
+      "types": "./dist/server/types.d.ts",
+      "import": "./dist/server/types.js"
+    },
+    "./web-ui": "./web/components/index.tsx"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.server.json",
+    "build:web": "vite build --config web/vite.config.ts",
+    "dev": "vite --config web/vite.config.ts",
+    "start": "node dist/server/main.js",
+    "admin:reset": "node dist/server/cli-admin.js",
+    "login": "node dist/server/cli-login.js",
+    "e2e": "node dist/server/cli-e2e.js",
+    "bot:status": "node scripts/bot-ctl.mjs status",
+    "bot:stop": "node scripts/bot-ctl.mjs stop",
+    "bot:restart": "node scripts/bot-ctl.mjs restart",
+    "ui:check-colors": "node scripts/check-color-tokens.mjs",
+    "ui:check-buttons": "node scripts/check-button-styles.mjs"
+  },
+  "dependencies": {
+    "@qqbot/sdk": "0.1.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "lucide-react": "^0.469.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

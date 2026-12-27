@@ -1,0 +1,41 @@
+# AGENTS.md — QQBot Starter 项目协作规范
+
+任何 AI Agent（Codex / DeepSeek Harness / Antigravity / Claude Code / Cursor / WorkBuddy）在修改本项目前请遵守以下约定（运行环境要求 **Node.js >= 22.5.0**）：
+
+## 1. 模块隔离与 5 步静态接线清单
+
+- 所有新增业务功能放在 `modules/<module-id>/` 下，包含：
+  - `src/index.ts`（实现 `BotModule` 接口：事件、路由、定时、E2E 用例）
+  - `src/e2e.ts`（脱离 QQ 平台的无头端到端回归测试）
+  - `src/ui/`（真实 React 管理端页面，挂载到 Starter 侧边栏）
+- Starter 当前为**显式静态注册**，新增模块必须同步更新以下 5 处：
+  1. `modules/<id>/`（含 `package.json`、`tsconfig.json`、`module.json`、`src/index.ts`、`src/e2e.ts`、`src/ui/<Page>.tsx`）
+  2. `packages/starter/server/main.ts`（导入并传给 `BotRuntime.modules`）
+  3. `packages/starter/server/cli-e2e.ts`（接入 E2E 套件）
+  4. `packages/starter/web/modules/registry.tsx`（注册侧边栏导航与管理页组件）
+  5. 根 `package.json` `build` 脚本与 `packages/starter/Dockerfile`（构建与上云打包）
+- 数据持久化统一走 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`（使用模块 `id` 作命名空间，避免表冲突）。
+- 媒体文件（如海报 PNG）统一走 `ctx.media.save(...)`；密钥统一走 `ctx.secrets`，**严禁把 AppSecret 或 LLM API Key 写进代码、日志或接口响应明文**，`packages/starter/local/` 严禁提交 Git。
+
+## 2. WebUI 视觉与组件规范
+
+- 公共组件位置：`packages/starter/web/components/index.tsx`（Starter 内可用 `@/components`，导出包名 `@qqbot/starter/web-ui`；`modules/*` 跨目录引用或按 `tsconfig.web.json` `paths` 配置）。
+- 完整组件清单：`TopBar`、`SearchInput`、`AppButton`（`variant`: `'default' | 'primary' | 'outline' | 'ghost' | 'text' | 'danger' | 'danger-text'`）、`AppCard`（`title` / `description` / `actions` / `flush` / `borderlessHeader`）、`AppPillTabs`、`AppEmptyState`、`AppStatusBadge`、`AppInput`、`SecretInput`、`AppSwitch`、`AppTextarea`、`AppKpiGrid`、`AppDrawer`。
+- 颜色只使用 `web/styles/tokens.css` 中的 `--ds-*` 语义令牌（严禁硬编码 hex）；图标强制使用 `lucide-react`，禁止手绘 SVG 图标。
+- 修改样式后必须运行 `npm run ui:check-colors` 和 `npm run ui:check-buttons`。
+
+## 3. 质量门禁与进程管理
+
+- 每次改完代码必须执行：
+  1. `npm run build`
+  2. `npm test`
+  3. `npm run test:e2e`（无头仿真器严格校验 QQBot 2026 契约：字段互斥、60 分钟被动窗口、`msg_seq` 去重、按钮 5×5 上限、PNG 魔数校验）
+- 本地启停统一使用 `npm run bot:status -w @qqbot/starter` / `npm run bot:restart -w @qqbot/starter`，避免双进程重复连接 WebSocket。
+
+## 4. 面向普通用户的沟通原则（对话为主控台，管理端零教学）
+
+- **对话为主控台**：提需求、绑定机器人（优先调用 `npm run login:chat` 在对话内出码，允许用户先跳过）、交付体验二维码（`npm run share:qr`）、改逻辑、查问题、上云全在聊天里完成。管理端 WebUI 只作为免教学的结果查看与轻调参入口。
+- **后台浏览器代办**：具备浏览器工具时，可按 `skills/qqbot-dev/references/dashboard-browser-automation.md` 代用户操作 `q.qq.com/qqbot/dashboard`（遇扫码登录、选开发者主体或选机器人时截图让用户配合；严禁代点「查看/重置 AppSecret」）。
+- 默认用大白话交流，不甩 `GROUP_MESSAGE_CREATE`、`op13`、`msg_seq` 等黑话。
+- 遇到“群里 @ 没回 / 定时没发 / 掉线了”，**不要让用户自己去翻管理后台日志**。第一步自己执行 `npm run doctor`（或 `GET /api/diagnostics`），并按 `skills/qqbot-dev/references/troubleshooting-playbook.md` 排查；平台级异常运行 `npm run doctor -- --ticket` 附上 `3889000008` 小助手反馈单。
+- **反馈与共建（`WideLee/qqbot-expert`）**：若确认是框架/SDK/WebUI/Skill 本身问题或文档缺漏，按 `skills/qqbot-dev/references/contributing-and-feedback.md` 使用 `npm run report:issue`（自动脱敏 + 超长自动降级至剪贴板/`.md` 附件或 `gh issue create`）；用户想晒机器人或分享模块时使用 `npm run share:community` 生成 GitHub Discussions（Show & Tell）预填帖。

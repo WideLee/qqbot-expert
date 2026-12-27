@@ -1,0 +1,170 @@
+/* Single visual source for AppButton actions.
+ * Sizes: small=26px, medium=30px, large=34px. No blue or red outline variants.
+ */
+.btn {
+  --button-height: var(--ds-control);
+  --button-padding: 12px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--button-height);
+  padding: calc((var(--button-height) - 22px) / 2) var(--button-padding);
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius);
+  background: var(--ds-button-bg);
+  color: var(--ds-text);
+  box-shadow: none;
+  font-family: inherit;
+  font-size: var(--ds-font-control);
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--ds-button-hover-bg);
+}
+
+.btn:active:not(:disabled) {
+  background: var(--ds-button-active-bg);
+}
+
+.btn.small {
+  --button-height: var(--ds-compact);
+  --button-padding: 8px;
+  gap: 4px;
+}
+
+.btn.large {
+  --button-height: var(--ds-control-large);
+  --button-padding: 14px;
+}
+
+.btn.inline {
+  --button-height: 20px;
+  --button-padding: 4px;
+  padding: 1px var(--button-padding);
+  font-size: var(--ds-font-small);
+  line-height: 16px;
+}
+
+.btn.primary {
+  background: var(--ds-primary);
+  border-color: var(--ds-primary);
+  color: var(--ds-text-inverse);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--ds-primary-hover);
+  border-color: var(--ds-primary-hover);
+}
+
+.btn.primary:active:not(:disabled) {
+  background: var(--ds-primary-active);
+  border-color: var(--ds-primary-active);
+}
+
+.btn.outline {
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  border-color: var(--ds-divider);
+}
+
+.btn.outline:hover:not(:disabled) {
+  background: var(--ds-control-hover-bg);
+  border-color: var(--ds-border);
+}
+
+.btn.outline:active:not(:disabled) {
+  background: var(--ds-ghost-active-bg);
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--ds-muted);
+  border-color: transparent;
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--ds-ghost-hover-bg);
+  color: var(--ds-text);
+}
+
+.btn.ghost:active:not(:disabled) {
+  background: var(--ds-ghost-active-bg);
+}
+
+.btn.text {
+  background: transparent;
+  color: var(--ds-accent);
+  border-color: transparent;
+}
+
+.btn.text:hover:not(:disabled) {
+  background: var(--ds-brand-soft-hover);
+}
+
+.btn.text:active:not(:disabled) {
+  background: var(--ds-brand-soft-active);
+}
+
+.btn.danger {
+  background: var(--ds-danger-bg);
+  color: var(--ds-action-danger);
+  border-color: transparent;
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: var(--ds-danger-hover-bg);
+}
+
+.btn.danger:active:not(:disabled) {
+  background: var(--ds-danger-active-bg);
+}
+
+.btn.danger-text {
+  background: transparent;
+  color: var(--ds-action-danger);
+  border-color: transparent;
+}
+
+.btn.danger-text:hover:not(:disabled) {
+  background: var(--ds-danger-bg);
+}
+
+.btn.danger-text:active:not(:disabled) {
+  background: var(--ds-danger-active-bg);
+}
+
+.btn.icon-only {
+  width: var(--button-height);
+  padding: 0;
+  flex: none;
+}
+
+.btn.full {
+  width: 100%;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  opacity: var(--ds-disabled-opacity);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
+}

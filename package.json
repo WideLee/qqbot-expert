@@ -1,0 +1,52 @@
+{
+  "name": "qqbot-expert",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI-native QQBot full-stack skill, universal SDK, WebUI starter, headless simulator, and community workflow.",
+  "license": "MIT",
+  "homepage": "https://github.com/WideLee/qqbot-expert#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WideLee/qqbot-expert.git"
+  },
+  "bugs": {
+    "url": "https://github.com/WideLee/qqbot-expert/issues"
+  },
+  "keywords": [
+    "qqbot",
+    "qq-bot",
+    "agent-skills",
+    "vibe-coding",
+    "typescript",
+    "webui"
+  ],
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "modules/*"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter && npm run build -w @qqbot/module-group-summary && npm run build:web -w @qqbot/starter",
+    "test": "npm test -w @qqbot/sdk",
+    "test:e2e": "node packages/starter/dist/server/cli-e2e.js",
+    "ui:check-colors": "node packages/starter/scripts/check-color-tokens.mjs",
+    "ui:check-buttons": "node packages/starter/scripts/check-button-styles.mjs",
+    "template:pack": "node scripts/pack-starter-template.mjs",
+    "experts:sync": "node distributions/workbuddy/sync.mjs",
+    "dev:starter": "npm run dev -w @qqbot/starter",
+    "start:starter": "npm run start -w @qqbot/starter",
+    "admin:reset": "npm run admin:reset -w @qqbot/starter",
+    "login": "npm run login -w @qqbot/starter",
+    "login:chat": "node skills/qqbot-dev/scripts/chat-login.mjs",
+    "share:qr": "node skills/qqbot-dev/scripts/share-qr.mjs",
+    "docs:lookup": "node skills/qqbot-dev/scripts/lookup-wiki.mjs",
+    "doctor": "node skills/qqbot-dev/scripts/diagnose.mjs",
+    "report:issue": "node skills/qqbot-dev/scripts/diagnose.mjs --github-issue",
+    "share:community": "node skills/qqbot-dev/scripts/share-community.mjs",
+    "init:project": "node skills/qqbot-dev/scripts/init-project.mjs",
+    "upgrade:base": "node skills/qqbot-dev/scripts/upgrade-base.mjs"
+  }
+}

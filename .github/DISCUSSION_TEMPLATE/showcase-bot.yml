@@ -1,0 +1,33 @@
+title: "[展示] "
+labels: ["show-and-tell"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 🔒 **发布前提醒**：发截图或链接前，请确认**不包含** `AppSecret`、LLM API Key、或未经脱敏的群成员隐私 / 聊天正文。
+
+  - type: textarea
+    id: intro
+    attributes:
+      label: 这个机器人解决什么场景？
+      placeholder: 介绍一下它能做什么、适合什么群或个人场景。
+    validations:
+      required: true
+
+  - type: textarea
+    id: media
+    attributes:
+      label: 截图或演示视频
+      description: 直接把 QQ 聊天截图、管理端截图或演示 GIF 拖进来即可。
+
+  - type: input
+    id: share_url
+    attributes:
+      label: 机器人体验链接（可选）
+      placeholder: https://bot.q.qq.com/...
+
+  - type: textarea
+    id: tips
+    attributes:
+      label: 制作过程 / 给后来者的提示（可选）
+      placeholder: 例如：需要群主在手机 QQ 打开哪些开关、用了哪些 Prompt 技巧。

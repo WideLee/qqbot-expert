@@ -1,0 +1,22 @@
+{
+  "envId": "{{YOUR_CLOUDBASE_ENV_ID}}",
+  "version": "2.0",
+  "framework": {
+    "name": "qqbot-starter",
+    "plugins": {
+      "run": {
+        "use": "@cloudbase/framework-plugin-run",
+        "inputs": {
+          "serviceName": "qqbot-service",
+          "containerPort": 8080,
+          "minNum": 0,
+          "maxNum": 2,
+          "envParams": {
+            "BOT_TRANSPORT": "webhook",
+            "PUBLIC_ADMIN_UI": "false"
+          }
+        }
+      }
+    }
+  }
+}

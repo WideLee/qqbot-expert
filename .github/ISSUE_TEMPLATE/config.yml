@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: QQ 平台接口异常 → QQ机器人开放平台小助手 (QQ 3889000008)
+    url: https://bot.q.qq.com/s/uckE84ipNe
+    about: 持续 5xx、机器人状态异常 (4914/4915)、白名单或权限同步问题，请带上 npm run doctor -- --ticket 生成的脱敏信息反馈给平台小助手。
+  - name: 晒机器人 / 分享模块 / 问答交流 → GitHub Discussions
+    url: https://github.com/WideLee/qqbot-expert/discussions
+    about: 展示你做出来的 QQ 机器人、分享可复用业务模块、或与其他用户交流玩法与部署经验。

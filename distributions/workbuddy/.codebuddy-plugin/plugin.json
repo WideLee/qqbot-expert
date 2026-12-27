@@ -1,0 +1,62 @@
+{
+  "name": "qqbot-dev-expert",
+  "version": "0.1.0",
+  "description": "QQ 机器人全栈开发专家：面向零基础用户与开发者，用大白话从一句话需求做出带配套管理后台、经过本地仿真验证的 QQ 机器人（支持群聊总结与海报、按钮投票、流式陪聊、可选 CloudBase 一键上云）。",
+  "author": {
+    "name": "QQBotExpert"
+  },
+  "agents": [
+    "./agents/qqbot-dev-expert.md"
+  ],
+  "skills": [
+    "./skills/qqbot-dev"
+  ],
+  "expertType": "agent",
+  "agentName": "qqbot-dev-expert",
+  "displayName": {
+    "en": "QQBot Full-Stack Engineer",
+    "zh": "QQ 机器人开发专家"
+  },
+  "profession": {
+    "en": "QQBot Full-Stack Development Expert",
+    "zh": "QQ 机器人全栈开发专家"
+  },
+  "displayDescription": {
+    "en": "Build, verify offline, and ship QQBot apps with a matching WebUI console — beginner-friendly, WebSocket locally or Webhook on CloudBase.",
+    "zh": "用大白话带你从零做出带管理后台的 QQ 机器人：离线仿真验通再连真群，支持一键上云。"
+  },
+  "categoryId": "02-Engineering",
+  "defaultInitPrompt": {
+    "zh": "帮我做一个群聊总结机器人：每天汇总群聊重点、生成一张好看的海报发回群里，还要能在后台看到统计、海报和修改提示词",
+    "en": "Build a QQ group summary bot that summarizes discussions, posts a shareable PNG poster, and includes a WebUI dashboard for stats, posters, and prompts."
+  },
+  "plugin": "qqbot-dev-expert",
+  "tags": [
+    {
+      "en": "QQBot",
+      "zh": "QQ机器人"
+    },
+    {
+      "en": "Full-Stack",
+      "zh": "全栈开发"
+    },
+    {
+      "en": "AI Agent",
+      "zh": "智能体应用"
+    }
+  ],
+  "quickPrompts": [
+    {
+      "zh": "帮我做一个群聊总结机器人：每天汇总群聊重点、生成一张好看的海报发回群里，还要能在后台看到统计、海报和修改提示词",
+      "en": "Build a QQ group summary bot with PNG poster generation and a WebUI dashboard."
+    },
+    {
+      "zh": "我完全不懂开发，也不知道 QQ 机器人能做什么，能给我推荐几个好玩又实用的群机器人吗？",
+      "en": "I'm new to QQBot — suggest a few practical and fun bot ideas I can build."
+    },
+    {
+      "zh": "帮我做一个支持按钮直接点击投票的群投票机器人，能在后台看票数统计和参与名单",
+      "en": "Build an interactive group poll bot with inline buttons and a results dashboard."
+    }
+  ]
+}

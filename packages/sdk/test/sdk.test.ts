@@ -1,0 +1,579 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { describe, it } from 'node:test';
+import { WebSocketServer } from 'ws';
+import {
+  EventDeduplicator,
+  GatewayOpCode,
+  HeadlessSimulator,
+  MediaFileType,
+  QQBotApiError,
+  QQBotClient,
+  QrBindStatus,
+  SlidingWindowRateLimiter,
+  WebSocketTransport,
+  WebhookTransport,
+  decryptQrBindSecret,
+  diagnoseError,
+  isRetryableError,
+  signWebhookMessage,
+  startQrConnect,
+  verifyWebhookSignature,
+  type SessionSnapshot,
+} from '../src/index.js';
+
+describe('@qqbot/sdk', () => {
+  it('verifies Ed25519 webhook signature and handles Op13 callback validation', async () => {
+    const secret = 'my_short_secret';
+    const transport = new WebhookTransport({ clientSecret: secret, verifySignature: true });
+    let dispatchedType: string | undefined;
+    await transport.start(async (payload) => {
+      dispatchedType = payload.t;
+    });
+
+    // Op13 challenge
+    const op13Body = JSON.stringify({
+      op: 13,
+      d: { plain_token: 'abc_token_123', event_ts: '1700000000' },
+    });
+    const op13Res = await transport.handleHttpRequest({ rawBody: op13Body });
+    assert.equal(op13Res.status, 200);
+    assert.equal(op13Res.body.plain_token, 'abc_token_123');
+    assert.equal(
+      verifyWebhookSignature({
+        clientSecret: secret,
+        timestamp: '1700000000',
+        signatureHex: String(op13Res.body.signature),
+        rawBody: 'abc_token_123',
+      }),
+      true,
+    );
+
+    // Valid Op0 dispatch
+    const op0Body = JSON.stringify({ op: 0, t: 'C2C_MESSAGE_CREATE', d: { id: 'm1', content: 'hi' } });
+    const ts = '1700000001';
+    const sig = signWebhookMessage(secret, ts, op0Body);
+    const op0Res = await transport.handleHttpRequest({ rawBody: op0Body, timestamp: ts, signature: sig });
+    assert.equal(op0Res.status, 200);
+    assert.equal(op0Res.body.op, 12);
+    assert.equal(dispatchedType, 'C2C_MESSAGE_CREATE');
+
+    // Invalid signature rejected
+    const badRes = await transport.handleHttpRequest({ rawBody: op0Body, timestamp: ts, signature: '00'.repeat(64) });
+    assert.equal(badRes.status, 401);
+  });
+
+  it('strictly enforces retryable error whitelist and beginner diagnoses', () => {
+    assert.equal(isRetryableError(50000001), true);
+    assert.equal(isRetryableError(59999999), true);
+    assert.equal(isRetryableError(40011027), true);
+    assert.equal(isRetryableError(40034105), false);
+    assert.equal(isRetryableError(40054013), false);
+    assert.equal(isRetryableError(40034005), false);
+
+    const d = diagnoseError(40034105);
+    assert.equal(d.retryable, false);
+    assert.ok(d.userHint.includes('机器人主动在群聊内发言'));
+  });
+
+  it('refreshes AccessToken within 60s overlap and retries once on 40011027', async () => {
+    const sim = new HeadlessSimulator();
+    let tokenCalls = 0;
+    let firstMsgFail = true;
+    const baseFetch = sim.createFetchImpl();
+
+    const client = new QQBotClient({
+      appId: 'app_1',
+      clientSecret: 'sec_1',
+      retryBaseDelayMs: 1,
+      now: () => sim.clock.now(),
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/app/getAppAccessToken')) {
+          tokenCalls += 1;
+        } else if (url.includes('/messages') && firstMsgFail) {
+          firstMsgFail = false;
+          return {
+            ok: false,
+            status: 401,
+            headers: { get: () => 'trace_tok' },
+            text: async () => JSON.stringify({ err_code: 40011027, message: 'token expired' }),
+          };
+        }
+        return baseFetch(url, init);
+      },
+    });
+
+    const msgId = 'msg_ok_1';
+    sim.validator.registerInboundMessage({ msgId, scene: 'group', targetId: 'g1' });
+    const res = await client.sendGroupMessage('g1', { msg_type: 0, content: 'hello', msg_id: msgId, msg_seq: 1 });
+    assert.ok(res.id);
+    assert.equal(tokenCalls, 2);
+
+    // Advance 7145s (inside 60s overlap window) -> forces refresh
+    sim.clock.advance(7145 * 1000);
+    await client.getAccessToken();
+    assert.equal(tokenCalls, 3);
+  });
+
+  it('enforces QQBot 2026 contract rules in HeadlessSimulator', async () => {
+    const sim = new HeadlessSimulator();
+    const client = new QQBotClient({
+      appId: 'app_1',
+      clientSecret: 'sec_1',
+      maxRetries: 0,
+      fetchImpl: sim.createFetchImpl(),
+      now: () => sim.clock.now(),
+    });
+
+    await sim.transport.start(() => {});
+    const msgId = await sim.injectGroupAtMessage({
+      groupOpenid: 'g_contract',
+      memberOpenid: 'u1',
+      content: 'test',
+    });
+
+    // Markdown + content mutual exclusion fails
+    await assert.rejects(
+      () =>
+        client.sendGroupMessage('g_contract', {
+          msg_type: 2,
+          content: 'illegal',
+          markdown: { content: '# hi' },
+          msg_id: msgId,
+          msg_seq: 1,
+        }),
+      (err: unknown) => err instanceof QQBotApiError && err.errCode === 40034003,
+    );
+
+    // First valid reply succeeds
+    await client.sendGroupMessage('g_contract', { msg_type: 0, content: 'ok', msg_id: msgId, msg_seq: 1 });
+
+    // Duplicate msg_id + msg_seq fails
+    await assert.rejects(
+      () => client.sendGroupMessage('g_contract', { msg_type: 0, content: 'dup', msg_id: msgId, msg_seq: 1 }),
+      (err: unknown) => err instanceof QQBotApiError && err.errCode === 40054005,
+    );
+
+    // >5 keyboard rows fails
+    await assert.rejects(
+      () =>
+        client.sendGroupMessage('g_contract', {
+          msg_type: 0,
+          content: 'btn',
+          msg_id: msgId,
+          msg_seq: 2,
+          keyboard: {
+            content: {
+              rows: Array.from({ length: 6 }, () => ({
+                buttons: [
+                  {
+                    render_data: { label: 'x', style: 0 as const },
+                    action: { type: 1 as const, permission: { type: 2 as const }, data: 'a' },
+                  },
+                ],
+              })),
+            },
+          },
+        }),
+      (err: unknown) => err instanceof QQBotApiError && err.errCode === 40034010,
+    );
+
+    // suggest_prompt on stream_messages forbidden unless input_state === 20
+    await assert.rejects(
+      () =>
+        client.sendStreamMessage('u1', {
+          input_mode: 'replace',
+          input_state: 1,
+          index: 0,
+          content_type: 'markdown',
+          content_raw: 'partial',
+          suggest_prompt: [{ text: '继续' }],
+        }),
+      (err: unknown) => err instanceof QQBotApiError && err.errCode === 40034022,
+    );
+
+    // Expired 60-minute passive window fails
+    sim.clock.advance(61 * 60 * 1000);
+    await assert.rejects(
+      () => client.sendGroupMessage('g_contract', { msg_type: 0, content: 'late', msg_id: msgId, msg_seq: 3 }),
+      (err: unknown) => err instanceof QQBotApiError && err.errCode === 40034005,
+    );
+  });
+
+  it('supports fault injection and graceful degradation', async () => {
+    const sim = new HeadlessSimulator();
+    const client = new QQBotClient({
+      appId: 'app_1',
+      clientSecret: 'sec_1',
+      maxRetries: 0,
+      fetchImpl: sim.createFetchImpl(),
+    });
+
+    sim.injectFault({
+      matcher: (method, path) => method === 'POST' && path.includes('/v2/groups/g_fault/messages'),
+      errCode: 40034105,
+      message: 'proactive switch off',
+      remaining: 1,
+    });
+
+    const result = await client.callGracefully(() =>
+      client.sendGroupMessage('g_fault', { msg_type: 0, content: 'proactive ping' }),
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.errCode, 40034105);
+    assert.equal(result.diagnosis?.category, 'permission');
+  });
+
+  it('supports getUserInfo, getGroupMembers, and onMessageSent observer hook', async () => {
+    const sim = new HeadlessSimulator();
+    const sent: Array<{ sceneType: string; sceneId: string; content?: string }> = [];
+    sim.setUserProfile({ user_openid: 'u_99', username: '林小满', avatar: 'https://example.com/a.png', allow_proactive_msg: true });
+    sim.setGroupMembers('g_99', [{ member_openid: 'm_1', username: '阿杰', member_role: 'admin' }]);
+
+    const client = new QQBotClient({
+      appId: 'app_1',
+      clientSecret: 'sec_1',
+      fetchImpl: sim.createFetchImpl(),
+      onMessageSent: (r) => sent.push(r),
+    });
+
+    const user = await client.getUserInfo('u_99');
+    assert.equal(user.username, '林小满');
+    assert.equal(user.allow_proactive_msg, true);
+
+    const members = await client.getGroupMembers('g_99');
+    assert.equal(members.members.length, 1);
+    assert.equal(members.members[0].username, '阿杰');
+    assert.equal(members.members[0].member_role, 'admin');
+
+    const botState = await client.getGroupBotState('g_99');
+    assert.equal(Array.isArray(botState.admin_permissions), true);
+    assert.equal(botState.recv_msg_setting, 'all');
+    assert.equal(botState.allow_proactive_msg, true);
+
+    const panels = await client.menu.listPanels('group');
+    assert.equal(Array.isArray(panels.records), true);
+    assert.equal(panels.is_end, true);
+
+    const menuRes = await client.menu.putMenu({ menu: { items: [{ name: '总结', type: 'send_message', send_message: '总结' }] } });
+    assert.equal(menuRes.version, 1);
+
+    const joinReqs = await client.group.listJoinRequests('g_99');
+    assert.equal(Array.isArray(joinReqs.list), true);
+
+    sim.validator.registerInboundMessage({ msgId: 'msg_obs_1', scene: 'c2c', targetId: 'u_99' });
+    await client.sendC2CMessage('u_99', { msg_type: 0, content: '你好！', msg_id: 'msg_obs_1', msg_seq: 1 });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].sceneType, 'c2c');
+    assert.equal(sent[0].sceneId, 'u_99');
+    assert.equal(sent[0].content, '你好！');
+  });
+
+  it('supports chunked upload, uploadMediaAuto, sendFile, and Markdown qqbot-media://', async () => {
+    const sim = new HeadlessSimulator();
+    const client = new QQBotClient({
+      appId: 'app_1',
+      clientSecret: 'sec_1',
+      fetchImpl: sim.createFetchImpl(),
+    });
+
+    // Multi-part chunked upload (> 4096 simulated block size)
+    const bigBuf = Buffer.alloc(10_500, 0x41);
+    const progressEvents: number[] = [];
+    const chunkedRes = await client.uploadChunked('group', 'g_file', {
+      fileType: MediaFileType.FILE,
+      source: { kind: 'buffer', buffer: bigBuf, fileName: 'report.pdf' },
+      onProgress: (p) => progressEvents.push(p.completedParts),
+    });
+    assert.ok(chunkedRes.file_info);
+    assert.equal(progressEvents.length, 3);
+    // Verify 0-based upload_prepare/upload_part_finish with string sizes
+    const chunkedCalls = sim.getOutboundCalls();
+    const prepCall = chunkedCalls.find((c) => c.path.endsWith('/upload_prepare'));
+    assert.equal(typeof (prepCall?.body as { file_size?: unknown })?.file_size, 'string');
+    const finCalls = chunkedCalls.filter((c) => c.path.endsWith('/upload_part_finish'));
+    assert.equal((finCalls[0]?.body as { part_index?: number })?.part_index, 0);
+    assert.equal(typeof (finCalls[0]?.body as { block_size?: unknown })?.block_size, 'string');
+
+    // Verify exact reassembled bytes (would fail if 0-based offset went negative!)
+    assert.equal(sim.getUploadedMedia().at(-1)?.bytes?.length, 10_500);
+    assert.ok(sim.getUploadedMedia().at(-1)?.bytes?.equals(bigBuf));
+
+    // sendFile helper via small base64 path + reply validation
+    const msgId = 'msg_file_1';
+    sim.validator.registerInboundMessage({ msgId, scene: 'group', targetId: 'g_file' });
+    const fileMsg = await client.group.sendFile(
+      'g_file',
+      { kind: 'buffer', buffer: Buffer.from('hello world'), fileName: 'note.txt' },
+      { msg_id: msgId, msg_seq: 1 },
+    );
+    assert.ok(fileMsg.id);
+    assert.equal(sim.getUploadedMedia().at(-1)?.filename, 'note.txt');
+    assert.equal(sim.getUploadedMedia().at(-1)?.fileType, MediaFileType.FILE);
+
+    // Official 3-step Markdown image material management
+    const imgBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const uploadedImg = await client.media.uploadMarkdownImage({
+      buffer: imgBuf,
+      fileName: 'chart.png',
+      contentType: 'image/png',
+    });
+    assert.ok(uploadedImg.url.startsWith('qqbot-media://image/v1/'));
+
+    const listed = await client.media.listMarkdownImages();
+    assert.equal(listed.total, 1);
+    assert.equal(listed.images[0].image_id, uploadedImg.image_id);
+
+    await client.media.deleteMarkdownImage(uploadedImg.image_id);
+    const listedAfter = await client.media.listMarkdownImages();
+    assert.equal(listedAfter.total, 0);
+  });
+
+  it('handles WebSocket HEARTBEAT/ACK, zombie 4009 RESUME, Op9 reset, and fatal 4914 stop', async () => {
+    const wss = new WebSocketServer({ port: 0 });
+    await new Promise<void>((resolve) => wss.once('listening', resolve));
+    const port = (wss.address() as AddressInfo).port;
+    const wsUrl = `ws://127.0.0.1:${port}`;
+
+    let connectionCount = 0;
+    const receivedOps: Array<{ op: number; d: Record<string, unknown> }> = [];
+    let ackHeartbeats = true;
+
+    wss.on('connection', (socket) => {
+      connectionCount += 1;
+      const connNo = connectionCount;
+      socket.send(JSON.stringify({ op: GatewayOpCode.Hello, d: { heartbeat_interval: 80 } }));
+
+      socket.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString('utf8')) as { op: number; d: Record<string, unknown> };
+        receivedOps.push(msg);
+
+        if (msg.op === GatewayOpCode.Identify) {
+          socket.send(
+            JSON.stringify({ op: GatewayOpCode.Dispatch, s: 1, t: 'READY', d: { session_id: `sess_${connNo}` } }),
+          );
+          socket.send(
+            JSON.stringify({ op: GatewayOpCode.Dispatch, s: 7, t: 'GROUP_AT_MESSAGE_CREATE', d: { id: 'm1', content: 'hi' } }),
+          );
+        } else if (msg.op === GatewayOpCode.Resume) {
+          socket.send(JSON.stringify({ op: GatewayOpCode.Dispatch, s: 8, t: 'RESUMED', d: {} }));
+        } else if (msg.op === GatewayOpCode.Heartbeat && ackHeartbeats) {
+          socket.send(JSON.stringify({ op: GatewayOpCode.HeartbeatAck, d: null }));
+        }
+      });
+    });
+
+    const store: { snapshot: SessionSnapshot | null } = { snapshot: null };
+    let heartbeatCount = 0;
+    let resumedCount = 0;
+    let fatalCode: number | undefined;
+    const sim = new HeadlessSimulator();
+    const baseFetch = sim.createFetchImpl();
+
+    const client = new QQBotClient({
+      appId: 'app_ws',
+      clientSecret: 'sec_ws',
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/gateway')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'trace_gw' },
+            text: async () => JSON.stringify({ url: wsUrl }),
+          };
+        }
+        return baseFetch(url, init);
+      },
+    });
+
+    const transport = new WebSocketTransport({
+      client,
+      firstHeartbeatJitter: false,
+      heartbeatIntervalOverrideMs: 50,
+      reconnectDelaysMs: [20, 40],
+      invalidSessionDelayMs: 20,
+      sessionPersistence: {
+        load: () => store.snapshot,
+        save: (snap) => {
+          store.snapshot = snap;
+        },
+        clear: () => {
+          store.snapshot = null;
+        },
+      },
+      onHeartbeat: () => {
+        heartbeatCount += 1;
+      },
+      onResumed: () => {
+        resumedCount += 1;
+      },
+      onDisconnected: (ev) => {
+        if (ev.fatal) fatalCode = ev.code;
+      },
+    });
+
+    await transport.start(() => {});
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(heartbeatCount >= 1, 'should receive HEARTBEAT_ACK');
+    assert.equal(store.snapshot?.sessionId, 'sess_1');
+    assert.equal(store.snapshot?.lastSeq, 7);
+
+    // Stop sending ACKs -> zombie detection closes with 4009 and reconnects via RESUME
+    ackHeartbeats = false;
+    await new Promise((r) => setTimeout(r, 220));
+    assert.ok(resumedCount >= 1, 'should RESUME after zombie 4009 close');
+    assert.ok(receivedOps.some((o) => o.op === GatewayOpCode.Resume && o.d.session_id === 'sess_1'));
+
+    // Non-resumable InvalidSession clears persisted session
+    const activeSocket = Array.from(wss.clients).at(-1);
+    activeSocket?.send(JSON.stringify({ op: GatewayOpCode.InvalidSession, d: false }));
+    await new Promise((r) => setTimeout(r, 120));
+    assert.ok(receivedOps.filter((o) => o.op === GatewayOpCode.Identify).length >= 2);
+
+    // Fatal close 4914 stops reconnecting permanently
+    const connsBeforeFatal = connectionCount;
+    const latestSocket = Array.from(wss.clients).at(-1);
+    latestSocket?.close(4914, 'offline/sandbox-only');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(fatalCode, 4914);
+    assert.equal(connectionCount, connsBeforeFatal);
+
+    await transport.stop();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+  });
+
+  it('decrypts AES-256-GCM QR bind secrets and refreshes expired tasks in startQrConnect', async () => {
+    const keyBuf = crypto.randomBytes(32);
+    const keyBase64 = keyBuf.toString('base64');
+    const plaintext = 'super_secret_qqbot_value_123';
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
+    const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const encryptedBase64 = Buffer.concat([iv, enc, tag]).toString('base64');
+
+    assert.equal(decryptQrBindSecret(encryptedBase64, keyBase64), plaintext);
+
+    let createCount = 0;
+    let pollCount = 0;
+    let expiredFired = false;
+    let serverKey = '';
+
+    const mockFetch = async (url: string, init: { method: string; body?: string | Buffer | Uint8Array }) => {
+      const payload = init.body ? JSON.parse(String(init.body)) : {};
+      if (url.endsWith('/lite/create_bind_task')) {
+        createCount += 1;
+        serverKey = payload.key;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ retcode: 0, data: { task_id: `task_${createCount}` } }),
+        };
+      }
+      pollCount += 1;
+      if (pollCount === 1) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ retcode: 0, data: { status: QrBindStatus.EXPIRED } }),
+        };
+      }
+      const k = Buffer.from(serverKey, 'base64');
+      const iv2 = crypto.randomBytes(12);
+      const c2 = crypto.createCipheriv('aes-256-gcm', k, iv2);
+      const e2 = Buffer.concat([c2.update('real_secret_ok', 'utf8'), c2.final()]);
+      const t2 = c2.getAuthTag();
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () =>
+          JSON.stringify({
+            retcode: 0,
+            data: {
+              status: QrBindStatus.COMPLETED,
+              bot_appid: '102099887',
+              bot_encrypt_secret: Buffer.concat([iv2, e2, t2]).toString('base64'),
+              user_openid: 'U_SCAN_01',
+            },
+          }),
+      };
+    };
+
+    const creds = await new Promise<Array<{ appId: string; appSecret: string; userOpenid?: string }>>((resolve, reject) => {
+      startQrConnect(
+        {
+          onQrExpired: () => {
+            expiredFired = true;
+          },
+          onSuccess: resolve,
+          onFailure: reject,
+        },
+        { fetchImpl: mockFetch, pollIntervalMs: 5 },
+      );
+    });
+
+    assert.equal(expiredFired, true);
+    assert.equal(createCount, 2);
+    assert.equal(creds[0].appId, '102099887');
+    assert.equal(creds[0].appSecret, 'real_secret_ok');
+    assert.equal(creds[0].userOpenid, 'U_SCAN_01');
+  });
+
+  it('supports ReplySession, StreamReplyController, deduper, rate limiter, bot info, and group management', async () => {
+    const sim = new HeadlessSimulator();
+    const client = new QQBotClient({
+      appId: 'app_1',
+      clientSecret: 'sec_1',
+      fetchImpl: sim.createFetchImpl(),
+    });
+
+    const bot = await client.getBotInfo();
+    assert.equal(bot.bot, true);
+    const link = await client.generateUrlLink('ref_123');
+    assert.ok(link.data.url.includes('ref_123'));
+
+    // ReplySession auto-increments msg_seq
+    const msgId = 'msg_sess_1';
+    sim.validator.registerInboundMessage({ msgId, scene: 'group', targetId: 'g_s1' });
+    const reply = client.createReplySession({ scope: 'group', targetId: 'g_s1', msgId });
+    await reply.text('first');
+    await reply.markdown('# second');
+    assert.equal(reply.getCurrentSeq(), 3);
+
+    // StreamReplyController manages input_state 1 -> 20 with suggest_prompt
+    const stream = client.c2c.createStreamReply({ userOpenid: 'u_str', msgId: 'm_str', throttleMs: 300 });
+    await stream.update('thinking...');
+    const done = await stream.complete({
+      finalText: 'all done',
+      suggestPrompt: [{ text: '继续追问' }],
+    });
+    assert.ok(done?.id);
+    assert.ok(stream.getStreamMsgId());
+
+    // Group management calls
+    const member = await client.group.getMember('g_s1', 'MEM_1');
+    assert.equal(member.member_openid, 'MEM_1');
+    const rm = await client.group.batchRemoveMembers('g_s1', ['MEM_2']);
+    assert.equal(rm.remove_members_result, 'success');
+
+    // Deduper & RateLimiter
+    let now = 1000;
+    const deduper = new EventDeduplicator({ ttlMs: 500, now: () => now });
+    assert.equal(deduper.hasOrMark('e1'), false);
+    assert.equal(deduper.hasOrMark('e1'), true);
+    now = 1600;
+    assert.equal(deduper.hasOrMark('e1'), false);
+
+    const limiter = new SlidingWindowRateLimiter({ limit: 2, windowMs: 1000, now: () => now });
+    assert.equal(limiter.tryAcquire('g1'), true);
+    assert.equal(limiter.tryAcquire('g1'), true);
+    assert.equal(limiter.tryAcquire('g1'), false);
+    assert.equal(limiter.remaining('g1'), 0);
+    now = 2700;
+    assert.equal(limiter.tryAcquire('g1'), true);
+  });
+});

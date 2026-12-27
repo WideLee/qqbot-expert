@@ -1,0 +1,39 @@
+name: ✨ 功能与 Skill 迭代建议
+description: 为框架、管理端 WebUI 或 Skill 开发体验提出新能力或改进想法
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - Skill 引导与文档（skills/qqbot-dev）
+        - 通用 SDK（@qqbot/sdk）
+        - Starter 底座与 WebUI（@qqbot/starter）
+        - 分发 / 升级 / 诊断脚本
+        - 社区模板 / 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到了什么痛点或想实现什么场景？
+      description: 不用写技术方案，直接说大白话需求也很欢迎。
+      placeholder: 例如：在使用 Agent 引导接入时，希望能……
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的效果或建议方案（可选）
+      placeholder: 如果你有初步想法，可以写在这里。
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: 共建意愿（可选）
+      options:
+        - label: 我愿意配合补充信息或尝试提交 PR
