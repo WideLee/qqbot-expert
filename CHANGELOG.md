@@ -2,6 +2,15 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.1.4] - 2026-12-28
+
+### Changed
+- **轻量 Grill-Me 选择题需求对齐与确认再开工**：升级 `skills/qqbot-dev/SKILL.md` 阶段 1、`distributions/workbuddy/agents/qqbot-dev-expert.md` 与 `packages/starter/AGENTS.md`：
+  - 严格采用带推荐项的选择题（优先调用宿主原生选择卡片工具，纯文字每轮 2–3 题给 A/B/C 选项，不做开放式填空题），简单需求 1 轮收敛，复杂需求 2–3 轮；
+  - 主动提炼 **6 块大白话产品方案卡片**（做什么与一期边界、谁能用与场景、怎么用与效果/风格/兜底、数据来源与管理后台、需配合项与隐私提醒、本机/云端运行预期）；
+  - 明确**等待用户确认后再开工**门禁，禁止同轮边贴方案边搭项目写代码。
+- **玩法灵感库与快捷提问优化**：更新 WorkBuddy `plugin.json` 第 2 条快捷提问文案，并将 `skills/qqbot-dev/references/benchmark-recipes.md` 扩展为 **8 个玩法**（区分「个人单聊实用」与「群聊互动运营」），拆清大白话推荐与内部能力映射，末尾引导先选玩法再做选择题对焦。
+
 ## [0.1.3] - 2026-12-28
 
 ### Added
