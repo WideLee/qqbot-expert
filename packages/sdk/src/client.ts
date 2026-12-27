@@ -507,7 +507,7 @@ export class QQBotClient {
       mediaFileInfo: payload.media?.file_info,
       buttons: this.extractButtons(payload.keyboard),
       msgId: res.id,
-      timestamp: res.timestamp || new Date(this.now()).toISOString(),
+      timestamp: new Date(this.now()).toISOString(),
     });
     return res;
   }
@@ -527,7 +527,7 @@ export class QQBotClient {
       mediaFileInfo: payload.media?.file_info,
       buttons: this.extractButtons(payload.keyboard),
       msgId: res.id,
-      timestamp: res.timestamp || new Date(this.now()).toISOString(),
+      timestamp: new Date(this.now()).toISOString(),
     });
     return res;
   }
@@ -558,7 +558,7 @@ export class QQBotClient {
         content: payload.content_type === 'text' ? payload.content_raw : undefined,
         markdown: payload.content_type === 'markdown' ? payload.content_raw : undefined,
         msgId: res.id,
-        timestamp: res.timestamp || new Date(this.now()).toISOString(),
+        timestamp: new Date(this.now()).toISOString(),
       });
     }
     return res;

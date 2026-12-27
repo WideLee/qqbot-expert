@@ -14,7 +14,7 @@ import { ObservabilityService } from './observability.js';
 import { createResvgPosterRenderer } from './poster.js';
 import { FileSecretStore } from './secrets.js';
 import { LocalMediaStore } from './storage/media.js';
-import { SqliteStorageAdapter } from './storage/sqlite.js';
+import { normalizeIsoTimestamp, SqliteStorageAdapter } from './storage/sqlite.js';
 import type {
   BotModule,
   IncomingBotEvent,
@@ -396,7 +396,7 @@ export class BotRuntime {
         mediaUrl,
         buttons: rec.buttons,
         moduleId: this.activeModuleContextId ?? undefined,
-        createdAt: rec.timestamp || new Date().toISOString(),
+        createdAt: normalizeIsoTimestamp(rec.timestamp),
       });
     };
 

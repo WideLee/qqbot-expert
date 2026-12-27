@@ -16,6 +16,7 @@
   5. 根 `package.json` `build` 脚本与 `packages/starter/Dockerfile`（构建与上云打包）
 - 数据持久化统一走 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`（使用模块 `id` 作命名空间，避免表冲突）。
 - 媒体文件（如海报 PNG）统一走 `ctx.media.save(...)`；密钥统一走 `ctx.secrets`，**严禁把 AppSecret 或 LLM API Key 写进代码、日志或接口响应明文**，`packages/starter/local/` 严禁提交 Git。
+- **指令型机器人交互小 Tips**：单聊（`C2C_MESSAGE_CREATE`）与群聊 `@机器人`（`GROUP_AT_MESSAGE_CREATE`）收到非预期或无法识别的输入（含 `hi`/寒暄/格式错误）时，不要静默忽略也不要强行误解析，统一回复简短帮助指引与 2–3 个示例指令；群聊非 `@` 全量旁听（`GROUP_MESSAGE_CREATE`）未命中触发词时保持安静，避免刷屏。
 
 ## 2. WebUI 视觉与组件规范
 

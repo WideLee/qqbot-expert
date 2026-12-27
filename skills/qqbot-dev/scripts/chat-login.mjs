@@ -23,6 +23,8 @@ function getFlagValue(flag, fallback) {
 }
 
 const checkMode = args.includes('--check');
+const watchMode = args.includes('--watch');
+const noBgMode = args.includes('--no-bg');
 const waitMode = args.includes('--wait');
 const onceMode = args.includes('--once');
 const bgPollTaskId = getFlagValue('--bg-poll', '');
@@ -400,6 +402,70 @@ if (checkMode) {
   process.exit(0);
 }
 
+// --- Mode 2.5: Background-task watch on existing pending QR task (--watch) ---
+if (watchMode) {
+  const initialState = readPendingState();
+  if (!initialState) {
+    const { appId, appSecret } = readExistingCredentials();
+    if (appId && appSecret) {
+      console.log(`QR_ALREADY_BOUND ${JSON.stringify({ event: 'QR_ALREADY_BOUND', appId })}`);
+    } else {
+      console.log(`QR_NONE ${JSON.stringify({ event: 'QR_NONE' })}`);
+    }
+    process.exit(0);
+  }
+
+  const targetTaskId = initialState.taskId;
+  const deadlineMs = Date.now() + timeoutSec * 1000;
+  while (Date.now() < deadlineMs) {
+    const state = readPendingState();
+    if (!state) {
+      console.log(`QR_NONE ${JSON.stringify({ event: 'QR_NONE' })}`);
+      process.exit(0);
+    }
+    if (state.taskId !== targetTaskId) {
+      // Superseded by a newer QR code task
+      console.log(`QR_SUPERSEDED ${JSON.stringify({ event: 'QR_SUPERSEDED', oldTaskId: targetTaskId, newTaskId: state.taskId })}`);
+      process.exit(0);
+    }
+    if (state.status === 'completed' && state.result) {
+      console.log(`QR_COMPLETED ${JSON.stringify(state.result)}`);
+      process.exit(0);
+    }
+    if (state.status === 'expired') {
+      console.log(`QR_EXPIRED ${JSON.stringify({ event: 'QR_EXPIRED', taskId: state.taskId })}`);
+      process.exit(0);
+    }
+    if (state.status === 'pending' && state.taskId && state.key) {
+      try {
+        const polled = await pollQrBindResult(state.taskId);
+        if (polled.status === QrBindStatus.COMPLETED) {
+          const result = await finalizeCompletedBind({
+            taskId: state.taskId,
+            key: state.key,
+            polled,
+            targetPort: Number(state.port) || port,
+            expOutPath: state.experienceOutPath || experienceOutPath,
+          });
+          console.log(`QR_COMPLETED ${JSON.stringify(result)}`);
+          process.exit(0);
+        }
+        if (polled.status === QrBindStatus.EXPIRED) {
+          markTaskExpired(state.taskId);
+          console.log(`QR_EXPIRED ${JSON.stringify({ event: 'QR_EXPIRED', taskId: state.taskId })}`);
+          process.exit(0);
+        }
+      } catch {
+        // Transient network error: keep watching
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  markTaskExpired(targetTaskId);
+  console.log(`QR_TIMEOUT ${JSON.stringify({ event: 'QR_TIMEOUT', taskId: targetTaskId, timeoutSec })}`);
+  process.exit(1);
+}
+
 // --- Mode 3: Blocking interactive wait (--wait) ---
 if (waitMode) {
   let stopped = false;
@@ -496,33 +562,35 @@ try {
     };
     writePendingState(state);
 
-    try {
-      const selfScript = fileURLToPath(import.meta.url);
-      const child = spawn(
-        process.execPath,
-        [
-          selfScript,
-          '--bg-poll',
-          task.taskId,
-          '--port',
-          String(port),
-          '--timeout',
-          String(timeoutSec),
-          '--experience-out',
-          experienceOutPath,
-        ],
-        {
-          cwd: process.cwd(),
-          detached: true,
-          windowsHide: true,
-          stdio: 'ignore',
-        },
-      );
-      child.unref();
-      pollerPid = child.pid ?? null;
-      writePendingState({ ...state, pollerPid });
-    } catch {
-      // Background spawn optional; --check still polls live
+    if (!noBgMode) {
+      try {
+        const selfScript = fileURLToPath(import.meta.url);
+        const child = spawn(
+          process.execPath,
+          [
+            selfScript,
+            '--bg-poll',
+            task.taskId,
+            '--port',
+            String(port),
+            '--timeout',
+            String(timeoutSec),
+            '--experience-out',
+            experienceOutPath,
+          ],
+          {
+            cwd: process.cwd(),
+            detached: true,
+            windowsHide: true,
+            stdio: 'ignore',
+          },
+        );
+        child.unref();
+        pollerPid = child.pid ?? null;
+        writePendingState({ ...state, pollerPid });
+      } catch {
+        // Background spawn optional; --check / --watch still poll live
+      }
     }
   }
 
@@ -534,6 +602,7 @@ try {
       connectUrl: task.connectUrl,
       standalone: !dirs.isStarterRoot,
       backgroundPollerPid: pollerPid,
+      watchCommand: 'npm run login:chat -- --watch',
       checkCommand: 'npm run login:chat -- --check',
     })}`,
   );

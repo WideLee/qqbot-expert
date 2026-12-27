@@ -2,6 +2,18 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.1.3] - 2026-12-28
+
+### Added
+- **扫码登录 `--watch` 双模续接**：`skills/qqbot-dev/scripts/chat-login.mjs` 新增 `--watch`（及 `--no-bg`），支持异步后台唤醒的宿主可在发码同时挂起 `--watch` 扫码完成后自动推进下一步；同步宿主继续引导用户回复“已授权”后用 `--check` 核验。
+- **指令型机器人交互兜底 Tips**：在 `skills/qqbot-dev/SKILL.md`、`packages/starter/AGENTS.md` 与 `distributions/workbuddy/agents/qqbot-dev-expert.md` 补充约定：单聊及群聊 `@机器人` 收到非预期或无法识别的消息（含寒暄、格式错误）时回复简短帮助指引与示例，不静默不回也不硬解析；群聊未 `@` 全量旁听则保持安静。
+
+### Fixed
+- **会话消息时间排序错乱**：修复入站 UTC `Z` 时间戳与 QQBot OpenAPI `+08:00` 秒级时间戳混排导致回复被挤到列表底部及同秒乱序的问题。
+  - `@qqbot/sdk`：`sendGroupMessage`、`sendC2CMessage`、`sendStreamMessage` 的 `onMessageSent` 统一使用本地 `new Date(this.now()).toISOString()`（毫秒级 UTC `Z`）。
+  - `@qqbot/starter`：新增 `normalizeIsoTimestamp` 写入归一化，启动时幂等迁移存量 SQLite 数据库中的非 `Z` 历史时间戳，`listMessages`/`listEvents`/`getAnalyticsSummary` 改用 `ORDER BY julianday(...)` 配合 `rowid` 稳定排序。
+  - 新增 SDK 单元测试与 Starter E2E 回归测试覆盖混排排序及存量库自愈迁移。
+
 ## [0.1.2] - 2026-12-27
 
 ### Changed

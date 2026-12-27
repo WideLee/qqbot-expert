@@ -3,7 +3,7 @@ name: qqbot-dev
 description: "Build, test, debug, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
   author: QQBotExpert
-  version: "0.1.2"
+  version: "0.1.3"
   standard: "agentskills.io"
   docs_baseline: "2026-12-25"
 ---
@@ -24,11 +24,11 @@ metadata:
      - ❌ *“现在写 `index.ts`，把 `GROUP_MESSAGE_CREATE` 归档到模块 KV，避免 `module_records` 表膨胀；刚才 `KeyboardButton` 的 `render_data.style` 写错了，先修一下。”*
      - ✅ *“项目框架已准备好，正在帮你实现核心功能和配套管理后台…”* →（静默写完、修完编译错误）→ *“功能都做好了，正在做最后一轮本地模拟测试…”*
    - 每轮最多问 **2–3 个偏好问题**（如“放群里还是私聊？”“只有 @ 它才回，还是每天定时发总结？”）。技术方案由你自主决定。
-3. **非阻塞出码 + 自动后台监听（绝对禁止阻塞等待扫码）**：
-   - `npm run login:chat`（或 `node <skill>/scripts/chat-login.mjs`）**默认非阻塞、1 秒内立即退出**：打印 `QR_READY`（含 `qrPngPath` 与 `connectUrl`），并在后台自动拉起静默轮询进程，**绝不会卡死对话框**。
-   - **严禁在对话回合里加 `--wait` 阻塞等用户扫码**（否则宿主执行完前你无法把二维码发给用户）。
-   - 拿到 `QR_READY` 后立刻把二维码图片和直达链接发给用户，提示：“*手机 QQ 扫一下（约 10 秒）就能绑定，扫完告诉我一声；暂不方便回一句‘先跳过’也行*”。
-   - 用户回复“扫好了”或交付前检查状态时，运行 `npm run login:chat -- --check`（同样瞬间返回 `QR_COMPLETED` / `QR_PENDING` / `QR_EXPIRED` / `QR_ALREADY_BOUND`）；若已完成，脚本会自动解密落盘、热更新服务并生成体验二维码（`experienceQrPngPath`）。
+3. **非阻塞出码 + 双模续接（绝对禁止前台阻塞等待扫码）**：
+   - `npm run login:chat`（或 `node <skill>/scripts/chat-login.mjs`）**默认非阻塞、1 秒内立即退出**，返回 `QR_READY`（含 `qrPngPath` 与 `connectUrl`），并在后台自动拉起静默轮询进程，**绝不会卡死对话框**。
+   - **严禁在前台阻塞运行 `--wait`**（否则命令结束前无法把二维码发给用户）。拿到 `QR_READY` 后，按宿主能力二选一续接：
+     1. **支持异步后台任务唤醒的宿主（推荐）**：立刻把 `npm run login:chat -- --watch` 放进**宿主后台任务**运行（不阻塞当前回复），同时马上向用户发出二维码图片与链接，提示“*手机 QQ 扫一下（约 10 秒），扫完后我会自动继续下一步（如果没自动响应，回一句‘已授权’即可）*”；待后台任务输出 `QR_COMPLETED` 并退出唤醒你后，自动继续下一步并送上体验二维码。
+     2. **仅支持同步命令行的宿主**：不要跑 `--watch` 或 `--wait`；直接把二维码和链接发给用户，引导“*手机 QQ 扫一下（约 10 秒），扫完后告诉我‘已授权’或‘扫好了’*”，用户回复后执行 `npm run login:chat -- --check` 瞬间确认并继续下一步。
    - **后续迭代功能**：本地已有凭证时不再打扰扫码。详见 `references/beginner-onboarding.md`。
 4. **浏览器一站式代办（有浏览器工具时优先）**：涉及 `q.qq.com/qqbot/dashboard` 的后台配置（如回填 Webhook、加开发体验用户、查机器人状态）时，主动帮用户在浏览器里操作（详见 `references/dashboard-browser-automation.md`）；遇到扫码登录、选开发者主体或选机器人时**截图发到对话里让用户配合**。
 5. **必须强提醒的安全坑**：**严禁代用户点击「查看 AppSecret」或「重置 AppSecret」**（`q.qq.com/qqbot/dashboard` 不存明文，**第二次点击查看会强制重置并导致机器人断线**）。如果用户走手动复制路线，提醒拿到后立刻粘贴保存，绝不发进群聊。
@@ -77,6 +77,8 @@ metadata:
   4. **海报渲染**：统一调用 `ctx.poster.renderSvgToPng()`（内置 `@resvg/resvg-js`），不临时乱装 `node-canvas` 或 `puppeteer`。
   5. **严格协议合规**：调用 `@qqbot/sdk` 的 `QQBotClient` 与 `callGracefully()`，通用接口仅重试 `50000000..59999999` 与 `40011027`（流式限流 `50002`/`429` 由 `StreamReplyController` 降速退避）。
   6. **密钥与隐私隔离**：所有 AppSecret 与模型 API Key 仅存 `local/secrets.json`（`packages/starter/local/` 严禁提交 Git 或打包发人）；开启「获取群内全部消息」并接第三方 LLM 前，提醒群主告知群成员。
+- **机器人交互小 Tips**：
+  - **指令型机器人兜底帮助（不要静默不回，也不要强行误匹配）**：在**单聊**与**群聊 `@机器人`**场景下，用户发了非预期内容（如 `hi`/`你好`、空内容、格式写错或未命中任何指令）时，不要什么都不回（会让用户以为机器人故障），也不要把日常寒暄硬解析成业务参数；统一回复一段简短友好的**帮助指引 + 2–3 个可直接复制的示例**（适合时可附快捷按钮）。反之，在**群聊未 `@` 的全量旁听**场景下，未命中触发规则时保持静默，避免打扰群聊。
 
 ### 阶段 3：强制无头端到端验收（交付前门禁）
 优先运行 `npm run verify`（仓内也可执行 `node skills/qqbot-dev/scripts/verify-project.mjs`，或在项目根目录依次执行）：

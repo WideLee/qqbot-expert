@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { AdminAuthManager } from './admin-auth.js';
 import { BotRuntime } from './runtime.js';
 import { listenStarterServer } from './index.js';
@@ -87,6 +88,112 @@ async function main(): Promise<void> {
     assert.ok(Array.isArray(json.items), 'Expected events items array');
     if (suites.length > 0) {
       assert.ok(json.items.length >= 1, 'Expected recorded events in observability store');
+    }
+  });
+
+  await runCase('core: conversations sort mixed UTC and +08:00 timestamps chronologically and migrate legacy rows', async () => {
+    const uid = 'u_tz_order_check';
+    runtime.storage.insertMessage({
+      id: 'tz_in_1',
+      sceneType: 'c2c',
+      sceneId: uid,
+      direction: 'inbound',
+      senderRole: 'user',
+      senderId: uid,
+      senderName: 'Tester',
+      isAtBot: true,
+      msgType: 0,
+      content: 'hi',
+      createdAt: '2026-12-27T15:53:26.588Z',
+    });
+    runtime.storage.insertMessage({
+      id: 'tz_out_1',
+      sceneType: 'c2c',
+      sceneId: uid,
+      direction: 'outbound',
+      senderRole: 'bot',
+      senderId: 'bot',
+      senderName: 'QQBot 助手',
+      isAtBot: false,
+      msgType: 0,
+      content: 'reply 1',
+      createdAt: '2026-12-27T23:53:28+08:00',
+    });
+    runtime.storage.insertMessage({
+      id: 'tz_in_2',
+      sceneType: 'c2c',
+      sceneId: uid,
+      direction: 'inbound',
+      senderRole: 'user',
+      senderId: uid,
+      senderName: 'Tester',
+      isAtBot: true,
+      msgType: 0,
+      content: '茅台',
+      createdAt: '2026-12-27T15:54:10.200Z',
+    });
+    runtime.storage.insertMessage({
+      id: 'tz_out_2',
+      sceneType: 'c2c',
+      sceneId: uid,
+      direction: 'outbound',
+      senderRole: 'bot',
+      senderId: 'bot',
+      senderName: 'QQBot 助手',
+      isAtBot: false,
+      msgType: 0,
+      content: 'reply 2',
+      createdAt: '2026-12-27T23:54:12+08:00',
+    });
+
+    const msgRes = await fetch(`${started.url}/api/conversations/c2c/${uid}/messages`);
+    assert.equal(msgRes.status, 200);
+    const msgJson = (await msgRes.json()) as { items: Array<{ id: string; createdAt: string }> };
+    assert.deepEqual(
+      msgJson.items.map((m) => m.id),
+      ['tz_in_1', 'tz_out_1', 'tz_in_2', 'tz_out_2'],
+    );
+    for (const m of msgJson.items) {
+      assert.ok(m.createdAt.endsWith('Z'), `Expected UTC Z timestamp, got ${m.createdAt}`);
+    }
+
+    // Legacy DB migration: raw +08:00 rows inserted directly into SQLite get normalized on reopen
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-tz-legacy-'));
+    try {
+      const legacyDbPath = path.join(legacyDir, 'legacy.db');
+      const initAdapter = new SqliteStorageAdapter(legacyDbPath);
+      initAdapter.close();
+
+      const rawDb = new DatabaseSync(legacyDbPath);
+      rawDb
+        .prepare(
+          `INSERT INTO messages (
+            id, scene_type, scene_id, direction, sender_role, sender_id, sender_name,
+            is_at_bot, msg_type, content, created_at
+          ) VALUES (?, 'c2c', 'u_legacy', ?, ?, ?, ?, 0, 0, ?, ?)`,
+        )
+        .run('leg_in_1', 'inbound', 'user', 'u_legacy', 'Legacy', 'hi', '2026-12-27T15:53:26.588Z');
+      rawDb
+        .prepare(
+          `INSERT INTO messages (
+            id, scene_type, scene_id, direction, sender_role, sender_id, sender_name,
+            is_at_bot, msg_type, content, created_at
+          ) VALUES (?, 'c2c', 'u_legacy', ?, ?, ?, ?, 0, 0, ?, ?)`,
+        )
+        .run('leg_out_1', 'outbound', 'bot', 'bot', 'QQBot 助手', 'reply', '2026-12-27T23:53:28+08:00');
+      rawDb.close();
+
+      const migratedAdapter = new SqliteStorageAdapter(legacyDbPath);
+      try {
+        const rows = migratedAdapter.listMessages({ sceneType: 'c2c', sceneId: 'u_legacy' });
+        assert.deepEqual(rows.map((r) => r.id), ['leg_in_1', 'leg_out_1']);
+        assert.equal(rows[0].createdAt, '2026-12-27T15:53:26.588Z');
+        assert.equal(rows[1].createdAt, '2026-12-27T15:53:28.000Z');
+      } finally {
+        migratedAdapter.close();
+      }
+    } finally {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
     }
   });
 

@@ -21,6 +21,16 @@ const DEFAULT_ADMIN_PERMISSIONS = {
   at_all_members: false,
 };
 
+export function normalizeIsoTimestamp(ts?: string | null, fallback?: string): string {
+  if (typeof ts === 'string' && ts.trim().length > 0) {
+    const parsed = Date.parse(ts);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return fallback ?? new Date().toISOString();
+}
+
 export class SqliteStorageAdapter implements StorageAdapter {
   public readonly driver = 'sqlite' as const;
   private readonly db: DatabaseSync;
@@ -32,6 +42,7 @@ export class SqliteStorageAdapter implements StorageAdapter {
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.initSchema();
+    this.normalizeStoredTimestamps();
   }
 
   private initSchema(): void {
@@ -134,6 +145,40 @@ export class SqliteStorageAdapter implements StorageAdapter {
     `);
   }
 
+  private normalizeStoredTimestamps(): void {
+    const targets: Array<{ table: string; column: string }> = [
+      { table: 'messages', column: 'created_at' },
+      { table: 'events', column: 'received_at' },
+      { table: 'groups', column: 'first_seen_at' },
+      { table: 'groups', column: 'last_active_at' },
+      { table: 'users', column: 'first_seen_at' },
+      { table: 'users', column: 'last_active_at' },
+      { table: 'group_members', column: 'last_active_at' },
+      { table: 'module_records', column: 'created_at' },
+    ];
+
+    for (const { table, column } of targets) {
+      const rows = this.db
+        .prepare(`SELECT rowid AS _rowid, ${column} AS val FROM ${table} WHERE ${column} IS NOT NULL AND ${column} NOT LIKE '%Z'`)
+        .all() as Array<{ _rowid: number | bigint; val: string }>;
+      if (rows.length === 0) continue;
+
+      const update = this.db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+      this.db.exec('BEGIN');
+      try {
+        for (const row of rows) {
+          const parsed = Date.parse(String(row.val));
+          if (!Number.isFinite(parsed)) continue;
+          update.run(new Date(parsed).toISOString(), row._rowid);
+        }
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+  }
+
   public insertEvent(event: EventRecord): void {
     const stmt = this.db.prepare(`
       INSERT OR REPLACE INTO events (
@@ -144,7 +189,7 @@ export class SqliteStorageAdapter implements StorageAdapter {
     `);
     stmt.run(
       event.id,
-      event.receivedAt,
+      normalizeIsoTimestamp(event.receivedAt),
       event.category,
       event.eventType,
       event.sceneType ?? null,
@@ -192,7 +237,7 @@ export class SqliteStorageAdapter implements StorageAdapter {
     const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
     const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
     const rows = this.db
-      .prepare(`SELECT * FROM events ${clause} ORDER BY received_at DESC LIMIT ?`)
+      .prepare(`SELECT * FROM events ${clause} ORDER BY julianday(received_at) DESC, rowid DESC LIMIT ?`)
       .all(...params, limit) as Array<Record<string, unknown>>;
 
     return rows.map((row) => ({
@@ -271,8 +316,8 @@ export class SqliteStorageAdapter implements StorageAdapter {
         ...(existing?.adminPermissions ?? DEFAULT_ADMIN_PERMISSIONS),
         ...(patch.adminPermissions ?? {}),
       },
-      firstSeenAt: existing?.firstSeenAt ?? patch.firstSeenAt ?? nowIso,
-      lastActiveAt: patch.lastActiveAt ?? nowIso,
+      firstSeenAt: normalizeIsoTimestamp(existing?.firstSeenAt ?? patch.firstSeenAt, nowIso),
+      lastActiveAt: normalizeIsoTimestamp(patch.lastActiveAt, nowIso),
       messageCount: patch.messageCount ?? existing?.messageCount ?? 0,
     };
 
@@ -333,10 +378,17 @@ export class SqliteStorageAdapter implements StorageAdapter {
       nickname: patch.nickname ?? existing?.nickname ?? `用户 ${patch.userOpenid.slice(-4)}`,
       avatar: patch.avatar ?? existing?.avatar,
       isFriend: patch.isFriend ?? existing?.isFriend ?? true,
-      firstSeenAt: existing?.firstSeenAt ?? patch.firstSeenAt ?? nowIso,
-      lastActiveAt: patch.lastActiveAt ?? nowIso,
+      firstSeenAt: normalizeIsoTimestamp(existing?.firstSeenAt ?? patch.firstSeenAt, nowIso),
+      lastActiveAt: normalizeIsoTimestamp(patch.lastActiveAt, nowIso),
       messageCount: patch.messageCount ?? existing?.messageCount ?? 0,
-      syncedAt: patch.syncedAt !== undefined ? patch.syncedAt : (existing?.syncedAt ?? null),
+      syncedAt:
+        patch.syncedAt !== undefined
+          ? patch.syncedAt
+            ? normalizeIsoTimestamp(patch.syncedAt)
+            : null
+          : existing?.syncedAt
+            ? normalizeIsoTimestamp(existing.syncedAt)
+            : null,
     };
     this.db
       .prepare(`
@@ -384,8 +436,15 @@ export class SqliteStorageAdapter implements StorageAdapter {
       role: patch.role ?? (existing ? String(existing.role) : 'member'),
       active: patch.active ?? (existing ? Boolean(existing.active) : true),
       messageCount: patch.messageCount ?? (existing ? Number(existing.message_count ?? 0) : 0),
-      lastActiveAt: patch.lastActiveAt ?? nowIso,
-      syncedAt: patch.syncedAt !== undefined ? patch.syncedAt : (existing?.synced_at ? String(existing.synced_at) : null),
+      lastActiveAt: normalizeIsoTimestamp(patch.lastActiveAt, nowIso),
+      syncedAt:
+        patch.syncedAt !== undefined
+          ? patch.syncedAt
+            ? normalizeIsoTimestamp(patch.syncedAt)
+            : null
+          : existing?.synced_at
+            ? normalizeIsoTimestamp(String(existing.synced_at))
+            : null,
     };
     this.db
       .prepare(`
@@ -447,7 +506,7 @@ export class SqliteStorageAdapter implements StorageAdapter {
         msg.mediaUrl ?? null,
         msg.buttons ? JSON.stringify(msg.buttons) : null,
         msg.moduleId ?? null,
-        msg.createdAt,
+        normalizeIsoTimestamp(msg.createdAt),
       );
   }
 
@@ -456,10 +515,10 @@ export class SqliteStorageAdapter implements StorageAdapter {
     const rows = this.db
       .prepare(`
         SELECT * FROM (
-          SELECT * FROM messages
+          SELECT rowid AS _rowid, * FROM messages
           WHERE scene_type = ? AND scene_id = ?
-          ORDER BY created_at DESC LIMIT ?
-        ) sub ORDER BY created_at ASC
+          ORDER BY julianday(created_at) DESC, rowid DESC LIMIT ?
+        ) sub ORDER BY julianday(created_at) ASC, _rowid ASC
       `)
       .all(params.sceneType, params.sceneId, limit) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
@@ -487,7 +546,7 @@ export class SqliteStorageAdapter implements StorageAdapter {
     const allGroups = this.listGroups();
     const allUsers = this.listUsers();
     const msgRows = this.db
-      .prepare('SELECT scene_type, direction, is_at_bot, created_at FROM messages ORDER BY created_at DESC LIMIT 1000')
+      .prepare('SELECT scene_type, direction, is_at_bot, created_at FROM messages ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 1000')
       .all() as Array<{ scene_type: string; direction: string; is_at_bot: number; created_at: string }>;
 
     let friendAdd = 0;
@@ -675,7 +734,7 @@ export class SqliteStorageAdapter implements StorageAdapter {
     data: T;
     createdAt?: string;
   }): ModuleRecord<T> {
-    const createdAt = params.createdAt ?? new Date().toISOString();
+    const createdAt = normalizeIsoTimestamp(params.createdAt);
     this.db
       .prepare(`
         INSERT OR REPLACE INTO module_records (id, namespace, kind, group_openid, data_json, created_at)

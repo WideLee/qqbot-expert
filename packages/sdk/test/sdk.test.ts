@@ -576,4 +576,52 @@ describe('@qqbot/sdk', () => {
     now = 2700;
     assert.equal(limiter.tryAcquire('g1'), true);
   });
+
+  it('emits canonical UTC Z timestamps in onMessageSent even when API returns +08:00', async () => {
+    const sent: Array<{ timestamp: string }> = [];
+    const fixedNow = Date.parse('2026-12-27T15:53:28.456Z');
+    const mockFetch = async (url: string) => {
+      if (url.includes('/getAppAccessToken')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ access_token: 'tok_tz', expires_in: 7200 }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify({ id: 'out_tz_1', timestamp: '2026-12-27T23:53:28+08:00' }),
+      };
+    };
+
+    const client = new QQBotClient({
+      appId: 'app_tz',
+      clientSecret: 'sec_tz',
+      fetchImpl: mockFetch,
+      now: () => fixedNow,
+      onMessageSent: (r) => sent.push(r),
+    });
+
+    await client.sendC2CMessage('u_tz', { msg_type: 0, content: 'hello' });
+    await client.sendGroupMessage('g_tz', { msg_type: 0, content: 'world' });
+    await client.sendStreamMessage('u_tz', {
+      input_mode: 'replace',
+      input_state: 20,
+      content_type: 'text',
+      content_raw: 'done',
+      event_id: 'evt_1',
+      msg_id: 'in_1',
+      msg_seq: 1,
+      index: 0,
+    });
+
+    assert.equal(sent.length, 3);
+    for (const rec of sent) {
+      assert.equal(rec.timestamp, '2026-12-27T15:53:28.456Z');
+      assert.ok(rec.timestamp.endsWith('Z'));
+    }
+  });
 });
