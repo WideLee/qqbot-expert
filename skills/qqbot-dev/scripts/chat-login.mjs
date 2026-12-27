@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import {
   QrBindStatus,
   buildLocalAdminAuthHeader,
@@ -20,7 +22,10 @@ function getFlagValue(flag, fallback) {
   return idx >= 0 && args[idx + 1] ? args[idx + 1] : fallback;
 }
 
-const once = args.includes('--once');
+const checkMode = args.includes('--check');
+const waitMode = args.includes('--wait');
+const onceMode = args.includes('--once');
+const bgPollTaskId = getFlagValue('--bg-poll', '');
 const noAscii = args.includes('--no-ascii');
 const port = Number(getFlagValue('--port', process.env.PORT ?? '3210'));
 const timeoutSec = Math.max(15, Number(getFlagValue('--timeout', '300')) || 300);
@@ -31,6 +36,7 @@ const outPath = path.resolve(getFlagValue('--out', path.join(localDir, 'qr-bind.
 const experienceOutPath = path.resolve(getFlagValue('--experience-out', path.join(localDir, 'qr-experience.png')));
 const dbPath = dirs.dbPath;
 const secretsPath = dirs.secretsPath;
+const pendingStatePath = path.join(localDir, 'pending-qr-bind.json');
 
 const QRCode = tryLoadQrCode([dirs.starterDir, process.cwd(), path.resolve(import.meta.dirname, '../../..')]);
 
@@ -38,6 +44,68 @@ function maskSecret(val) {
   if (!val) return '';
   if (val.length <= 6) return '••••••';
   return `${val.slice(0, 3)}••••••${val.slice(-3)}`;
+}
+
+function readPendingState() {
+  if (!fs.existsSync(pendingStatePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(pendingStatePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writePendingState(state) {
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.writeFileSync(pendingStatePath, JSON.stringify(state, null, 2), { mode: 0o600 });
+}
+
+function readExistingCredentials() {
+  let appId = (process.env.QQBOT_APP_ID ?? '').trim();
+  let appSecret = (process.env.QQBOT_SECRET_QQBOT_APP_SECRET ?? process.env.QQBOT_APP_SECRET ?? '').trim();
+
+  if (!appId && fs.existsSync(dbPath)) {
+    let db;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const row = db
+        .prepare("SELECT value_json FROM module_kv WHERE namespace = 'core' AND key = 'runtime_config'")
+        .get();
+      if (row && typeof row.value_json === 'string') {
+        const cfg = JSON.parse(row.value_json);
+        if (typeof cfg?.appId === 'string') appId = cfg.appId.trim();
+      }
+    } catch {
+      // ignore
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const standaloneCfg = path.join(localDir, 'app-config.json');
+  if (!appId && fs.existsSync(standaloneCfg)) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(standaloneCfg, 'utf8'));
+      if (typeof cfg?.appId === 'string') appId = cfg.appId.trim();
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!appSecret && fs.existsSync(secretsPath)) {
+    try {
+      const secrets = JSON.parse(fs.readFileSync(secretsPath, 'utf8'));
+      if (typeof secrets?.qqbot_app_secret === 'string') appSecret = secrets.qqbot_app_secret.trim();
+    } catch {
+      // ignore
+    }
+  }
+
+  return { appId, appSecret };
 }
 
 function persistCredentials(appId, appSecret) {
@@ -103,11 +171,11 @@ function persistCredentials(appId, appSecret) {
   }
 }
 
-async function tryHotReload(appId, appSecret) {
+async function tryHotReload(appId, appSecret, targetPort) {
   if (!dirs.isStarterRoot) return false;
   try {
     const authHeader = buildLocalAdminAuthHeader(localDir);
-    const res = await fetch(`http://127.0.0.1:${port}/api/settings`, {
+    const res = await fetch(`http://127.0.0.1:${targetPort}/api/settings`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -126,131 +194,362 @@ async function tryHotReload(appId, appSecret) {
   }
 }
 
-let stopped = false;
-const stopHandler = () => {
-  stopped = true;
-};
-process.on('SIGINT', stopHandler);
-process.on('SIGTERM', stopHandler);
+async function finalizeCompletedBind({ taskId, key, polled, targetPort, expOutPath }) {
+  const existing = readPendingState();
+  if (existing && existing.taskId === taskId && existing.status === 'completed' && existing.result) {
+    return existing.result;
+  }
 
-const deadlineMs = Date.now() + timeoutSec * 1000;
-fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const appSecret = decryptQrBindSecret(polled.botEncryptSecret, key);
+  persistCredentials(polled.botAppId, appSecret);
+  const hotReloaded = await tryHotReload(polled.botAppId, appSecret, targetPort);
 
-try {
-  while (!stopped && Date.now() < deadlineMs) {
-    const task = await createQrBindTask({ source: 'qqbot-expert' });
-    let qrPngPath = '';
-    if (QRCode) {
-      await QRCode.toFile(outPath, task.connectUrl, {
+  let botName = '';
+  let shareUrl = '';
+  let experienceQrPngPath = '';
+  try {
+    const token = await getQQBotAccessToken(polled.botAppId, appSecret);
+    const info = await fetchQQBotInfo(token);
+    botName = info?.username ?? '';
+    shareUrl = info?.share_url ?? '';
+    if (!shareUrl) {
+      const linkData = await createQQBotUrlLink(token);
+      if (linkData?.data?.url) {
+        shareUrl = linkData.data.url;
+      }
+    }
+    if (shareUrl && QRCode) {
+      fs.mkdirSync(path.dirname(expOutPath), { recursive: true });
+      await QRCode.toFile(expOutPath, shareUrl, {
         type: 'png',
         width: 320,
         margin: 2,
       });
-      qrPngPath = outPath;
+      experienceQrPngPath = expOutPath;
     }
+  } catch {
+    // Non-fatal metadata fetch
+  }
 
-    console.log(
-      `QR_READY ${JSON.stringify({
-        event: 'QR_READY',
-        taskId: task.taskId,
-        qrPngPath,
-        connectUrl: task.connectUrl,
-        standalone: !dirs.isStarterRoot,
-      })}`,
-    );
+  const result = {
+    event: 'QR_COMPLETED',
+    appId: polled.botAppId,
+    appSecretMasked: maskSecret(appSecret),
+    userOpenid: polled.userOpenid,
+    botName,
+    shareUrl,
+    experienceQrPngPath,
+    secretsPath,
+    hotReloaded,
+  };
 
-    if (!noAscii) {
-      if (QRCode) {
-        try {
-          const ascii = await QRCode.toString(task.connectUrl, { type: 'terminal', small: true });
-          console.log(ascii);
-        } catch {
-          // ignore terminal render failure
-        }
+  // Strip ephemeral decryption key once finalized
+  writePendingState({
+    status: 'completed',
+    taskId,
+    completedAt: new Date().toISOString(),
+    result,
+  });
+
+  return result;
+}
+
+function markTaskExpired(taskId) {
+  const current = readPendingState();
+  if (current && current.taskId === taskId && current.status === 'pending') {
+    writePendingState({
+      status: 'expired',
+      taskId,
+      expiredAt: new Date().toISOString(),
+    });
+  }
+}
+
+async function emitQrReady(task, extra = {}) {
+  let qrPngPath = '';
+  if (QRCode) {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    await QRCode.toFile(outPath, task.connectUrl, {
+      type: 'png',
+      width: 320,
+      margin: 2,
+    });
+    qrPngPath = outPath;
+  }
+
+  console.log(
+    `QR_READY ${JSON.stringify({
+      event: 'QR_READY',
+      taskId: task.taskId,
+      qrPngPath,
+      connectUrl: task.connectUrl,
+      standalone: !dirs.isStarterRoot,
+      ...extra,
+    })}`,
+  );
+
+  if (!noAscii) {
+    if (QRCode) {
+      try {
+        const ascii = await QRCode.toString(task.connectUrl, { type: 'terminal', small: true });
+        console.log(ascii);
+      } catch {
+        // ignore terminal render failure
       }
-      console.log(`手机 QQ 扫码绑定链接（约 10 秒完成）：${task.connectUrl}`);
     }
+    console.log(`手机 QQ 扫码绑定链接（约 10 秒完成）：${task.connectUrl}`);
+  }
+  return qrPngPath;
+}
 
-    if (once) {
-      process.exit(0);
-    }
-
-    let expired = false;
-    while (!stopped && Date.now() < deadlineMs) {
+// --- Mode 1: Background silent poller (--bg-poll <taskId>) ---
+if (bgPollTaskId) {
+  const deadlineMs = Date.now() + timeoutSec * 1000;
+  try {
+    while (Date.now() < deadlineMs) {
       await new Promise((r) => setTimeout(r, 2000));
-      if (stopped) break;
-
+      const state = readPendingState();
+      if (!state || state.taskId !== bgPollTaskId || state.status !== 'pending' || !state.key) {
+        process.exit(0);
+      }
       let polled;
       try {
-        polled = await pollQrBindResult(task.taskId);
+        polled = await pollQrBindResult(bgPollTaskId);
       } catch {
         continue;
       }
-
       if (polled.status === QrBindStatus.COMPLETED) {
-        const appSecret = decryptQrBindSecret(polled.botEncryptSecret, task.key);
-        persistCredentials(polled.botAppId, appSecret);
-        const hotReloaded = await tryHotReload(polled.botAppId, appSecret);
-
-        let botName = '';
-        let shareUrl = '';
-        let experienceQrPngPath = '';
-        try {
-          const token = await getQQBotAccessToken(polled.botAppId, appSecret);
-          const info = await fetchQQBotInfo(token);
-          botName = info?.username ?? '';
-          shareUrl = info?.share_url ?? '';
-          if (!shareUrl) {
-            const linkData = await createQQBotUrlLink(token);
-            if (linkData?.data?.url) {
-              shareUrl = linkData.data.url;
-            }
-          }
-          if (shareUrl && QRCode) {
-            fs.mkdirSync(path.dirname(experienceOutPath), { recursive: true });
-            await QRCode.toFile(experienceOutPath, shareUrl, {
-              type: 'png',
-              width: 320,
-              margin: 2,
-            });
-            experienceQrPngPath = experienceOutPath;
-          }
-        } catch {
-          // Non-fatal metadata fetch
-        }
-
-        console.log(
-          `QR_COMPLETED ${JSON.stringify({
-            event: 'QR_COMPLETED',
-            appId: polled.botAppId,
-            appSecretMasked: maskSecret(appSecret),
-            userOpenid: polled.userOpenid,
-            botName,
-            shareUrl,
-            experienceQrPngPath,
-            secretsPath,
-            hotReloaded,
-          })}`,
-        );
+        await finalizeCompletedBind({
+          taskId: bgPollTaskId,
+          key: state.key,
+          polled,
+          targetPort: Number(state.port) || port,
+          expOutPath: state.experienceOutPath || experienceOutPath,
+        });
         process.exit(0);
       }
-
       if (polled.status === QrBindStatus.EXPIRED) {
-        expired = true;
-        console.log(`QR_EXPIRED ${JSON.stringify({ event: 'QR_EXPIRED', taskId: task.taskId })}`);
-        break;
+        markTaskExpired(bgPollTaskId);
+        process.exit(0);
       }
     }
+    markTaskExpired(bgPollTaskId);
+  } catch {
+    // Silent background exit
+  }
+  process.exit(0);
+}
 
-    if (!expired) break;
+// --- Mode 2: Non-blocking check (--check) ---
+if (checkMode) {
+  const state = readPendingState();
+  if (!state) {
+    const { appId, appSecret } = readExistingCredentials();
+    if (appId && appSecret) {
+      console.log(`QR_ALREADY_BOUND ${JSON.stringify({ event: 'QR_ALREADY_BOUND', appId })}`);
+    } else {
+      console.log(`QR_NONE ${JSON.stringify({ event: 'QR_NONE' })}`);
+    }
+    process.exit(0);
   }
 
-  if (stopped) {
-    console.log(`QR_CANCELLED ${JSON.stringify({ event: 'QR_CANCELLED' })}`);
-    process.exit(130);
+  if (state.status === 'completed' && state.result) {
+    console.log(`QR_COMPLETED ${JSON.stringify(state.result)}`);
+    process.exit(0);
   }
-  console.log(`QR_TIMEOUT ${JSON.stringify({ event: 'QR_TIMEOUT', timeoutSec })}`);
-  process.exit(1);
+
+  if (state.status === 'expired') {
+    console.log(`QR_EXPIRED ${JSON.stringify({ event: 'QR_EXPIRED', taskId: state.taskId })}`);
+    process.exit(0);
+  }
+
+  if (state.status === 'pending' && state.taskId && state.key) {
+    try {
+      const polled = await pollQrBindResult(state.taskId);
+      if (polled.status === QrBindStatus.COMPLETED) {
+        const result = await finalizeCompletedBind({
+          taskId: state.taskId,
+          key: state.key,
+          polled,
+          targetPort: Number(state.port) || port,
+          expOutPath: state.experienceOutPath || experienceOutPath,
+        });
+        console.log(`QR_COMPLETED ${JSON.stringify(result)}`);
+        process.exit(0);
+      }
+      if (polled.status === QrBindStatus.EXPIRED) {
+        markTaskExpired(state.taskId);
+        console.log(`QR_EXPIRED ${JSON.stringify({ event: 'QR_EXPIRED', taskId: state.taskId })}`);
+        process.exit(0);
+      }
+    } catch {
+      // Transient error: keep pending
+    }
+    console.log(
+      `QR_PENDING ${JSON.stringify({
+        event: 'QR_PENDING',
+        taskId: state.taskId,
+        connectUrl: state.connectUrl,
+        qrPngPath: state.qrPngPath,
+      })}`,
+    );
+    process.exit(0);
+  }
+
+  console.log(`QR_NONE ${JSON.stringify({ event: 'QR_NONE' })}`);
+  process.exit(0);
+}
+
+// --- Mode 3: Blocking interactive wait (--wait) ---
+if (waitMode) {
+  let stopped = false;
+  const stopHandler = () => {
+    stopped = true;
+  };
+  process.on('SIGINT', stopHandler);
+  process.on('SIGTERM', stopHandler);
+
+  const deadlineMs = Date.now() + timeoutSec * 1000;
+  try {
+    while (!stopped && Date.now() < deadlineMs) {
+      const task = await createQrBindTask({ source: 'qqbot-expert' });
+      const qrPngPath = await emitQrReady(task);
+      writePendingState({
+        status: 'pending',
+        taskId: task.taskId,
+        key: task.key,
+        connectUrl: task.connectUrl,
+        qrPngPath,
+        experienceOutPath,
+        port,
+        createdAt: new Date().toISOString(),
+      });
+
+      let expired = false;
+      while (!stopped && Date.now() < deadlineMs) {
+        await new Promise((r) => setTimeout(r, 2000));
+        if (stopped) break;
+        let polled;
+        try {
+          polled = await pollQrBindResult(task.taskId);
+        } catch {
+          continue;
+        }
+        if (polled.status === QrBindStatus.COMPLETED) {
+          const result = await finalizeCompletedBind({
+            taskId: task.taskId,
+            key: task.key,
+            polled,
+            targetPort: port,
+            expOutPath: experienceOutPath,
+          });
+          console.log(`QR_COMPLETED ${JSON.stringify(result)}`);
+          process.exit(0);
+        }
+        if (polled.status === QrBindStatus.EXPIRED) {
+          expired = true;
+          markTaskExpired(task.taskId);
+          console.log(`QR_EXPIRED ${JSON.stringify({ event: 'QR_EXPIRED', taskId: task.taskId })}`);
+          break;
+        }
+      }
+      if (!expired) break;
+    }
+
+    if (stopped) {
+      console.log(`QR_CANCELLED ${JSON.stringify({ event: 'QR_CANCELLED' })}`);
+      process.exit(130);
+    }
+    console.log(`QR_TIMEOUT ${JSON.stringify({ event: 'QR_TIMEOUT', timeoutSec })}`);
+    process.exit(1);
+  } catch (err) {
+    console.error(`QR_ERROR ${JSON.stringify({ event: 'QR_ERROR', message: err instanceof Error ? err.message : String(err) })}`);
+    process.exit(1);
+  }
+}
+
+// --- Mode 4 (DEFAULT & --once): Non-blocking QR creation + detached background poller ---
+try {
+  const task = await createQrBindTask({ source: 'qqbot-expert' });
+  let qrPngPath = '';
+  if (QRCode) {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    await QRCode.toFile(outPath, task.connectUrl, {
+      type: 'png',
+      width: 320,
+      margin: 2,
+    });
+    qrPngPath = outPath;
+  }
+
+  let pollerPid = null;
+  if (!onceMode) {
+    const state = {
+      status: 'pending',
+      taskId: task.taskId,
+      key: task.key,
+      connectUrl: task.connectUrl,
+      qrPngPath,
+      experienceOutPath,
+      port,
+      createdAt: new Date().toISOString(),
+    };
+    writePendingState(state);
+
+    try {
+      const selfScript = fileURLToPath(import.meta.url);
+      const child = spawn(
+        process.execPath,
+        [
+          selfScript,
+          '--bg-poll',
+          task.taskId,
+          '--port',
+          String(port),
+          '--timeout',
+          String(timeoutSec),
+          '--experience-out',
+          experienceOutPath,
+        ],
+        {
+          cwd: process.cwd(),
+          detached: true,
+          windowsHide: true,
+          stdio: 'ignore',
+        },
+      );
+      child.unref();
+      pollerPid = child.pid ?? null;
+      writePendingState({ ...state, pollerPid });
+    } catch {
+      // Background spawn optional; --check still polls live
+    }
+  }
+
+  console.log(
+    `QR_READY ${JSON.stringify({
+      event: 'QR_READY',
+      taskId: task.taskId,
+      qrPngPath,
+      connectUrl: task.connectUrl,
+      standalone: !dirs.isStarterRoot,
+      backgroundPollerPid: pollerPid,
+      checkCommand: 'npm run login:chat -- --check',
+    })}`,
+  );
+
+  if (!noAscii) {
+    if (QRCode) {
+      try {
+        const ascii = await QRCode.toString(task.connectUrl, { type: 'terminal', small: true });
+        console.log(ascii);
+      } catch {
+        // ignore terminal render failure
+      }
+    }
+    console.log(`手机 QQ 扫码绑定链接（约 10 秒完成）：${task.connectUrl}`);
+  }
+  process.exit(0);
 } catch (err) {
   console.error(`QR_ERROR ${JSON.stringify({ event: 'QR_ERROR', message: err instanceof Error ? err.message : String(err) })}`);
   process.exit(1);

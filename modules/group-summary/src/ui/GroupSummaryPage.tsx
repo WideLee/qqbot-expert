@@ -200,7 +200,7 @@ export const GroupSummaryPage: React.FC = () => {
                 framed={false}
                 icon={<ImageIcon size={22} />}
                 title="暂无海报"
-                description="在仪表盘点击「演练数据」或在群内 @机器人 发送「总结」。"
+                description="绑定 QQ 机器人并拉进群后，在群内 @机器人 发送「总结」即可生成第一张海报。"
               />
             ) : (
               <div className="poster-grid">

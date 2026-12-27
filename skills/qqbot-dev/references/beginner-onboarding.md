@@ -9,13 +9,13 @@
 - 后台内置 **开发体验用户（最多 20 人）**，可在未公开时拉朋友一起内测。
 - **网页后台可代办**：若当前 Agent 有浏览器工具，体验用户管理、Webhook 配置、基础资料与状态核查可直接由 Agent 代用户操作（遇扫码登录或选开发者/机器人会截图请用户配合），详见 `references/dashboard-browser-automation.md`。
 
-## 方式 A（默认推荐）：在 Agent 对话里直接扫码绑定（免进管理端）
+## 方式 A（默认推荐）：在 Agent 对话里直接扫码绑定（非阻塞，免进管理端）
 
-适合第一次创建机器人，遵循 **「确认需求时顺手出码、可扫可跳过」**：
+适合第一次创建机器人，遵循 **「非阻塞出码 + 交付时自动保鲜」**：
 
-1. **Agent 在对话里出码**：调用 `npm run login:chat`，生成二维码 PNG（`packages/starter/local/qr-bind.png`）和可点击链接发给用户，提示“约 10 秒扫码即可绑定，暂不方便可先跳过”。
-2. **用户扫码完成授权**：脚本基于官方 `q.qq.com/lite/create_bind_task` + AES-256-GCM 解密自动写入 `local/secrets.json` 与 `qqbot.db`，若服务已在运行会自动热更新为 **WebSocket 直连**，同时拉取机器人昵称与拉群分享链接（`shareUrl`），并**自动生成体验二维码 PNG（`experienceQrPngPath`，默认 `packages/starter/local/qr-experience.png`）**。
-3. **开发完即真机可用**：无需用户再去管理端填任何配置，交付时直接贴出 `shareUrl` 引导拉群。
+1. **Agent 在对话里秒速出码**：调用 `npm run login:chat`（**默认非阻塞、1 秒内返回**，禁止在对话回合里加 `--wait` 卡住会话），生成二维码 PNG（`packages/starter/local/qr-bind.png`）和可点击链接，同时在后台自动拉起静默轮询进程。Agent 收到 `QR_READY` 后立刻把二维码贴在对话里，提示“约 10 秒扫码即可绑定，扫完告诉我一声”。
+2. **后台自动完成或按需核验**：用户扫码后，后台轮询（或用户说“扫好了”时 Agent 执行 `npm run login:chat -- --check`）会自动解密并写入 `local/secrets.json` 与 `qqbot.db`，热更新运行中服务为 **WebSocket 直连**，同时拉取机器人昵称与拉群分享链接（`shareUrl`），自动生成体验二维码 PNG（`experienceQrPngPath`）。
+3. **以“马上能用”为终点交付**：交付前先检查绑定状态，若二维码已过期且用户未明确说暂不绑定，顺手刷新一份新鲜二维码递出（尊重用户意愿，若用户说先不连则不打扰）；已绑定则直接附上体验二维码引导拉群。
 
 ## 方式 B（换绑/备用）：管理端 WebUI 或终端扫码
 

@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   BarChart3,
   CheckCircle2,
-  FlaskConical,
   Link2,
   MessageSquare,
 } from 'lucide-react';
@@ -71,10 +70,8 @@ function formatUptime(sec: number): string {
 export const OverviewPage: React.FC<{
   onNavigate: (path: string) => void;
   onSelectEvent: (eventId: string) => void;
-  onDataSeeded: () => void;
-}> = ({ onNavigate, onSelectEvent, onDataSeeded }) => {
+}> = ({ onNavigate, onSelectEvent }) => {
   const [data, setData] = useState<OverviewData | null>(null);
-  const [seeding, setSeeding] = useState(false);
 
   const load = useCallback(() => {
     void fetch('/api/overview')
@@ -86,17 +83,6 @@ export const OverviewPage: React.FC<{
   useEffect(() => {
     load();
   }, [load]);
-
-  const handleSeed = async () => {
-    setSeeding(true);
-    try {
-      await fetch('/api/demo/seed', { method: 'POST' });
-      load();
-      onDataSeeded();
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   const toggleModule = async (id: string, enabled: boolean) => {
     await fetch(`/api/modules/${encodeURIComponent(id)}/toggle`, {
@@ -122,18 +108,10 @@ export const OverviewPage: React.FC<{
           )
         }
         actions={
-          <>
-            {data?.status.mode === 'mock' && (
-              <AppButton variant="outline" size="small" disabled={seeding} onClick={() => void handleSeed()}>
-                <FlaskConical size={13} />
-                {seeding ? '注入中…' : '演练数据'}
-              </AppButton>
-            )}
-            <AppButton variant="primary" size="small" onClick={() => onNavigate('/settings')}>
-              <Link2 size={13} />
-              连接 QQ
-            </AppButton>
-          </>
+          <AppButton variant="primary" size="small" onClick={() => onNavigate('/settings')}>
+            <Link2 size={13} />
+            连接 QQ
+          </AppButton>
         }
       />
 
@@ -232,7 +210,7 @@ export const OverviewPage: React.FC<{
               framed={false}
               icon={<Activity size={22} />}
               title="暂无事件记录"
-              description="点击右上角「演练数据」即可体验完整会话、统计与海报。"
+              description="在对话里让 Agent 帮你扫码绑定 QQ 机器人（或点右上角「连接 QQ」），拉进群后这里会自动出现真实对话与数据。"
             />
           ) : (
             <div className="app-table-wrap">

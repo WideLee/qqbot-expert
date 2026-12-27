@@ -605,7 +605,7 @@ export const App: React.FC = () => {
     if (route === '/modules') return <ModulesPage onNavigate={setRoute} />;
     if (route === '/schedules') return <SchedulesPage onChanged={refreshCounts} />;
     if (route === '/settings') return <SettingsPage onChanged={refreshCounts} />;
-    return <OverviewPage onNavigate={setRoute} onSelectEvent={openEventDetail} onDataSeeded={refreshCounts} />;
+    return <OverviewPage onNavigate={setRoute} onSelectEvent={openEventDetail} />;
   };
 
   return (

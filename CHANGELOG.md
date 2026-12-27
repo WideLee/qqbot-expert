@@ -2,6 +2,15 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.1.2] - 2026-12-27
+
+### Changed
+- **非阻塞对话扫码登录**：重写 `skills/qqbot-dev/scripts/chat-login.mjs`，默认创建任务后 1 秒内立即返回 `QR_READY` 并拉起独立后台静默轮询（`--bg-poll`），新增 `--check` 按需核验/实时补查，解决同步执行宿主（如 WorkBuddy）等待扫码时卡死对话框的问题（保留 `--wait` 供终端交互使用）。
+- **用户视角交付原则**：润色 `SKILL.md`、`beginner-onboarding.md` 与 WorkBuddy 专家规范，明确“以让用户在手机 QQ 用起来为交付终点”（顺手替用户铺平过期码/体验码，同时尊重暂不绑定意愿）及“工程信息轻量透明、不喧宾夺主”。
+
+### Removed
+- **管理端假数据注入**：移除 `POST /api/demo/seed` 与仪表盘「演练数据」按钮，控制台空态统一引导绑定真实 QQ 机器人（后端无头仿真测试 `npm run test:e2e` 仍独立运行在临时目录，不影响用户数据）。
+
 ## [0.1.1] - 2026-12-27
 
 ### Changed

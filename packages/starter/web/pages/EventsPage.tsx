@@ -207,7 +207,7 @@ export const EventsPage: React.FC<{
                   framed={false}
                   icon={<Activity size={22} />}
                   title="暂无匹配事件"
-                  description="切换筛选条件或在仪表盘注入演练数据。"
+                  description="切换筛选条件，或绑定 QQ 机器人后在群里发一条消息即可看到真实事件。"
                 />
               </div>
             ) : (
