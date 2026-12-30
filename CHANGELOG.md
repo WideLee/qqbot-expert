@@ -2,6 +2,13 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.2.2] - 2026-12-30
+
+### Fixed
+- **绑定二维码必须在机器人进程启动后再出**：`chat-login.mjs` 在生成绑定码前先探测 `http://127.0.0.1:<port>/api/health`，服务未启动时返回 `QR_SERVER_NOT_RUNNING`（退出码 1，附 `npm run bot:restart -w @qqbot/starter` 提示），避免用户扫码后因没有进程接收凭证而一直停在「连接中」；如确需离线出码可显式加 `--allow-offline`。`SKILL.md`、`beginner-onboarding.md`、`qqbot-dev-expert.md`、`AGENTS.md` 同步改为「先启进程、再出码」，并移除“确认方案后边开发边扫码 / 空目录先出码”的旧指引。
+- **二维码展示变成破图**：Skill 指引此前让 Agent 直接输出指向本地路径的 `![绑定二维码](...)`，聊天框加载不了时只剩文字。现要求先确认 `QR_READY.qrGenerated === true`，始终附带 `connectUrl` 链接，禁止输出本地路径图片标签；不支持时改贴终端文本二维码或引导扫控制台网页二维码。`chat-login.mjs` / `share-qr.mjs` 生成 PNG 时显式使用不透明白底（`#FFFFFF`）并校验文件大小，`QR_READY` / `EXPERIENCE_QR_READY` 新增 `qrGenerated` 与 `qrRelativePath` 字段。
+- 新增 E2E 回归用例覆盖「服务未启动时拒绝出码」；`User-Agent` 同步升级为 `QQBotExpert/0.2.2`。
+
 ## [0.2.1] - 2026-12-30
 
 ### Added

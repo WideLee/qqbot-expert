@@ -25,6 +25,7 @@ function getFlagValue(flag, fallback) {
 const checkMode = args.includes('--check');
 const watchMode = args.includes('--watch');
 const noBgMode = args.includes('--no-bg');
+const allowOffline = args.includes('--allow-offline');
 const waitMode = args.includes('--wait');
 const onceMode = args.includes('--once');
 const bgPollTaskId = getFlagValue('--bg-poll', '');
@@ -41,6 +42,45 @@ const secretsPath = dirs.secretsPath;
 const pendingStatePath = path.join(localDir, 'pending-qr-bind.json');
 
 const QRCode = tryLoadQrCode([dirs.starterDir, process.cwd(), path.resolve(import.meta.dirname, '../../..')]);
+
+const QR_PNG_OPTIONS = { type: 'png', width: 320, margin: 2, color: { dark: '#000000', light: '#FFFFFF' } };
+
+async function writeQrPng(text, targetPath) {
+  if (!QRCode) return '';
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  await QRCode.toFile(targetPath, text, QR_PNG_OPTIONS);
+  if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size <= 200) return '';
+  return targetPath;
+}
+
+function toRelativeIfInside(p) {
+  if (!p) return '';
+  const rel = path.relative(process.cwd(), p);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : p;
+}
+
+async function isBotServerHealthy(targetPort) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${targetPort}/api/health`, { signal: AbortSignal.timeout(2000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureBotServerRunning() {
+  if (allowOffline) return;
+  if (await isBotServerHealthy(port)) return;
+  console.log(
+    `QR_SERVER_NOT_RUNNING ${JSON.stringify({
+      event: 'QR_SERVER_NOT_RUNNING',
+      port,
+      startCommand: 'npm run bot:restart -w @qqbot/starter',
+      message: '机器人服务尚未启动，请先启动服务（确认 /api/health 在线）后再生成绑定二维码，否则用户扫码后会一直停在「连接中」状态。',
+    })}`,
+  );
+  process.exit(1);
+}
 
 function maskSecret(val) {
   if (!val) return '';
@@ -221,13 +261,7 @@ async function finalizeCompletedBind({ taskId, key, polled, targetPort, expOutPa
       }
     }
     if (shareUrl && QRCode) {
-      fs.mkdirSync(path.dirname(expOutPath), { recursive: true });
-      await QRCode.toFile(expOutPath, shareUrl, {
-        type: 'png',
-        width: 320,
-        margin: 2,
-      });
-      experienceQrPngPath = expOutPath;
+      experienceQrPngPath = await writeQrPng(shareUrl, expOutPath);
     }
   } catch {
     // Non-fatal metadata fetch
@@ -268,22 +302,15 @@ function markTaskExpired(taskId) {
 }
 
 async function emitQrReady(task, extra = {}) {
-  let qrPngPath = '';
-  if (QRCode) {
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    await QRCode.toFile(outPath, task.connectUrl, {
-      type: 'png',
-      width: 320,
-      margin: 2,
-    });
-    qrPngPath = outPath;
-  }
+  const qrPngPath = await writeQrPng(task.connectUrl, outPath);
 
   console.log(
     `QR_READY ${JSON.stringify({
       event: 'QR_READY',
       taskId: task.taskId,
       qrPngPath,
+      qrRelativePath: toRelativeIfInside(qrPngPath),
+      qrGenerated: Boolean(qrPngPath),
       connectUrl: task.connectUrl,
       standalone: !dirs.isStarterRoot,
       ...extra,
@@ -468,6 +495,7 @@ if (watchMode) {
 
 // --- Mode 3: Blocking interactive wait (--wait) ---
 if (waitMode) {
+  await ensureBotServerRunning();
   let stopped = false;
   const stopHandler = () => {
     stopped = true;
@@ -535,18 +563,10 @@ if (waitMode) {
 }
 
 // --- Mode 4 (DEFAULT & --once): Non-blocking QR creation + detached background poller ---
+await ensureBotServerRunning();
 try {
   const task = await createQrBindTask({ source: 'qqbot-expert' });
-  let qrPngPath = '';
-  if (QRCode) {
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    await QRCode.toFile(outPath, task.connectUrl, {
-      type: 'png',
-      width: 320,
-      margin: 2,
-    });
-    qrPngPath = outPath;
-  }
+  const qrPngPath = await writeQrPng(task.connectUrl, outPath);
 
   let pollerPid = null;
   if (!onceMode) {
@@ -599,6 +619,8 @@ try {
       event: 'QR_READY',
       taskId: task.taskId,
       qrPngPath,
+      qrRelativePath: toRelativeIfInside(qrPngPath),
+      qrGenerated: Boolean(qrPngPath),
       connectUrl: task.connectUrl,
       standalone: !dirs.isStarterRoot,
       backgroundPollerPid: pollerPid,

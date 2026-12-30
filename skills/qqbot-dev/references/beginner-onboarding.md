@@ -13,7 +13,7 @@
 
 适合第一次创建机器人，遵循 **「非阻塞出码 + 交付时自动保鲜」**：
 
-1. **Agent 在对话里秒速出码**：调用 `npm run login:chat`（**默认非阻塞、1 秒内返回**，禁止在前台加 `--wait` 卡住会话），生成二维码 PNG（Starter 内位于 `packages/starter/local/qr-bind.png`，独立空目录位于 `<cwd>/local/qr-bind.png`）和可点击链接，并自动拉起后台静默轮询。Agent 收到 `QR_READY` 后立刻把二维码贴在对话里。
+1. **先启进程、再出码**：先完成构建并启动机器人进程（`npm run bot:restart -w @qqbot/starter`，确认 `/api/health` 在线），再调用 `npm run login:chat`（**默认非阻塞、1 秒内返回**，禁止在前台加 `--wait` 卡住会话；服务未启动会返回 `QR_SERVER_NOT_RUNNING`），生成二维码 PNG（Starter 内位于 `packages/starter/local/qr-bind.png`，独立空目录位于 `<cwd>/local/qr-bind.png`）和可点击链接，并自动拉起后台静默轮询。Agent 收到 `QR_READY` 后，确认 `qrGenerated === true` 再展示二维码，并始终附带 `connectUrl` 链接；**不要输出指向本地路径的 `![...](...)` 图片标签**（聊天框加载不了会变成只剩文字的破图），不支持本地图片时改贴终端文本二维码或引导扫控制台网页二维码。
 2. **双模自动续接（按宿主能力自适应）**：
    - **方式 A1（支持异步后台任务唤醒的宿主，推荐）**：Agent 将 `npm run login:chat -- --watch` 放进宿主后台任务运行（不阻塞发二维码），等用户扫码完成后脚本打印 `QR_COMPLETED` 并退出，自动唤醒 Agent 继续下一步并贴出体验二维码；
    - **方式 A2（仅支持同步命令行的宿主）**：引导用户“手机 QQ 扫完后告诉我‘已授权 / 扫好了’”，收到回复后 Agent 运行 `npm run login:chat -- --check` 瞬间确认状态并继续下一步。

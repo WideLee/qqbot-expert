@@ -3,7 +3,7 @@ name: qqbot-dev
 description: "Build, test, debug, extend via pluggable plugins, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
   author: QQBotExpert
-  version: "0.2.1"
+  version: "0.2.2"
   standard: "agentskills.io"
   docs_baseline: "2026-12-25"
 ---
@@ -25,7 +25,9 @@ metadata:
      - ✅ *“项目框架已准备好，正在帮你实现核心功能和配套管理后台…”* →（静默写完、修完编译错误）→ *“功能都做好了，正在做最后一轮本地模拟测试…”*
    - 每轮最多问 **2–3 个偏好问题**（如“放群里还是私聊？”“只有 @ 它才回，还是每天定时发总结？”）。技术方案由你自主决定。
 3. **非阻塞出码 + 双模续接（绝对禁止前台阻塞等待扫码）**：
-   - `npm run login:chat`（或 `node <skill>/scripts/chat-login.mjs`）**默认非阻塞、1 秒内立即退出**，返回 `QR_READY`（含 `qrPngPath` 与 `connectUrl`），并在后台自动拉起静默轮询进程，**绝不会卡死对话框**。
+   - **先启进程、再出绑定码（硬性顺序）**：必须先完成构建与验证，运行 `npm run bot:restart -w @qqbot/starter` 启动机器人进程并确认 `/api/health` 在线，**然后才能出绑定码**；否则用户扫码后凭证写入了但没有进程接收，会一直停在「连接中」。脚本已内置检测：服务未启动时返回 `QR_SERVER_NOT_RUNNING`（退出码 1），此时先启动服务再重跑。
+   - **二维码防破图展示**：展示前确认 `QR_READY` 中 `qrGenerated === true` 且 `qrPngPath` 文件真实存在；**严禁在图片未生成、或宿主聊天框加载不了本地路径时输出 `![绑定二维码](本地路径)`**（会退化成只剩文字的破图）。始终附带 `connectUrl` 可点击链接；若不支持显示本地图片，改用代码块贴终端文本二维码，或引导打开本地控制台「系统设置 → QQ 接入」扫网页二维码。
+   - `npm run login:chat`（或 `node <skill>/scripts/chat-login.mjs`）**默认非阻塞、1 秒内立即退出**，返回 `QR_READY`（含 `qrPngPath`、`qrGenerated` 与 `connectUrl`），并在后台自动拉起静默轮询进程，**绝不会卡死对话框**。
    - **严禁在前台阻塞运行 `--wait`**（否则命令结束前无法把二维码发给用户）。拿到 `QR_READY` 后，按宿主能力二选一续接：
      1. **支持异步后台任务唤醒的宿主（推荐）**：立刻把 `npm run login:chat -- --watch` 放进**宿主后台任务**运行（不阻塞当前回复），同时马上向用户发出二维码图片与链接，提示“*手机 QQ 扫一下（约 10 秒），扫完后我会自动继续下一步（如果没自动响应，回一句‘已授权’即可）*”；待后台任务输出 `QR_COMPLETED` 并退出唤醒你后，自动继续下一步并送上体验二维码。
      2. **仅支持同步命令行的宿主**：不要跑 `--watch` 或 `--wait`；直接把二维码和链接发给用户，引导“*手机 QQ 扫一下（约 10 秒），扫完后告诉我‘已授权’或‘扫好了’*”，用户回复后执行 `npm run login:chat -- --check` 瞬间确认并继续下一步。
@@ -51,7 +53,7 @@ metadata:
 
 ### 阶段 0：项目环境探测与准备
 - 先检查当前工作目录是否已包含 `packages/starter` 与 `packages/sdk`（运行环境要求 **Node.js >= 22.5.0**，内置 `node:sqlite`）：
-  - **已有本 Starter 仓库**：首次使用本地开发服务或跑 E2E 前，确认已安装依赖并构建（`npm install && npm run build -w @qqbot/sdk`）。注：`scripts/chat-login.mjs` 与 `scripts/share-qr.mjs` 已完全零依赖解耦，即使尚未构建 `@qqbot/sdk` 或位于空目录也能先出码绑定。
+  - **已有本 Starter 仓库**：首次使用本地开发服务或跑 E2E 前，确认已安装依赖并构建（`npm install && npm run build -w @qqbot/sdk`）。注：`scripts/chat-login.mjs` 与 `scripts/share-qr.mjs` 已零依赖解耦；但**出绑定码前机器人进程必须已启动**（见核心原则 3），空目录请先初始化并启动底座。
   - **独立空目录（用户只装了本 Skill 或 WorkBuddy 插件）**：向用户确认后直接运行 Skill 自带的零依赖初始化脚本，优先从 GitHub（`WideLee/qqbot-expert`）拉取最新**干净无预设业务模块**的底座（8s 超时），**若连不上 GitHub 会自动无缝回退到 Skill 内置的离线模板 `assets/starter-template.tar.gz`（约 146 KB，不含 `node_modules`/`dist`）**，也可直接加 `--offline`：
     ```bash
     node <skill>/scripts/init-project.mjs --dir <目标目录>
@@ -80,7 +82,7 @@ metadata:
 3. **先查现成插件（复用优先）+ 等待确认后再开工（Confirm-Before-Build）**：
    - 需求清晰后顺手跑一次 `npm run plugin:search <关键词> --json`（搜索官方仓与 GitHub `topic:qqbot-expert-plugin` 社区插件）。若发现高匹配插件，用大白话给用户一道选择题：**A. 直接装现成的（推荐）/ B. 装完顺手按你的想法二次改造（Eject）/ C. 完全从零按方案定制开发**。
    - 无论装插件还是从零开发，**方案/权限摘要展示完后停下来等用户拍板**（严禁在同一轮回复里一边贴方案一边直接写代码或装第三方插件，除非用户首句已给出完整细则并明确要求直接动工）。
-   - 用户点头确认后再进入阶段 2；此时若本地尚未绑定 QQBot，顺手运行非阻塞 `npm run login:chat`（1 秒返回，独立空目录可直接运行 `node <skill>/scripts/chat-login.mjs`）把二维码递出来，让用户边等开发边扫码。
+   - 用户点头确认后再进入阶段 2；此时**先不要出绑定码**，等阶段 2–3 完成构建验证并启动机器人进程后，再按核心原则 3 出码（先启进程、再出码）。
 
 ### 阶段 2：在 Starter 底座里零接线开发或安装/Eject 插件
 - **自动发现，零手动接线**：业务与扩展插件统一放在 `modules/<id>/`（自有源码）或 `local/plugins/<id>/`（托管安装），根目录放置 `qqbot-plugin.json` 即可被前后端（`plugin-loader.ts` + Vite `virtual:qqbot-plugins`）自动发现加载，**不再需要手改 `main.ts` / `cli-e2e.ts` / `registry.tsx` / `Dockerfile`**。
@@ -110,7 +112,7 @@ metadata:
 进入交付前，先站在用户视角问自己：**“用户现在离在手机 QQ 里真正玩上这个机器人，还差哪一步？凡是我能顺手替他铺平的，先做好再回复。”**
 
 1. **先顺手铺平最后一步**：交付前运行一次 `npm run login:chat -- --check`：
-   - 尚未绑定且之前的绑定码已过期（除非用户明确说“今天先不连 QQ”）：顺手重跑一次 `npm run login:chat`（非阻塞），把当下直接可用的新鲜二维码递到用户面前，避免把过期状态甩给用户让他再催一次；
+   - 尚未绑定且之前的绑定码已过期（除非用户明确说“今天先不连 QQ”）：先确认机器人进程已启动（`npm run bot:restart -w @qqbot/starter`），再重跑一次 `npm run login:chat`（非阻塞），把当下直接可用的新鲜二维码递到用户面前，避免把过期状态甩给用户让他再催一次；
    - 已经绑定：直接运行 `npm run share:qr`（或复用 `experienceQrPngPath`），把机器人体验二维码与拉群链接放在显眼处，附一句试玩口令；
    - 如服务尚未启动，顺手拉起（`npm run bot:restart -w @qqbot/starter`）后再给出访问地址。
 2. **用户视角优先，工程信息轻量透明、不喧宾夺主**：

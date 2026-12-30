@@ -127,9 +127,14 @@ try {
       type: 'png',
       width: 320,
       margin: 2,
+      color: { dark: '#000000', light: '#FFFFFF' },
     });
-    qrPngPath = outPath;
+    if (fs.existsSync(outPath) && fs.statSync(outPath).size > 200) {
+      qrPngPath = outPath;
+    }
   }
+  const relPath = qrPngPath ? path.relative(process.cwd(), qrPngPath) : '';
+  const qrRelativePath = relPath && !relPath.startsWith('..') && !path.isAbsolute(relPath) ? relPath : qrPngPath;
 
   console.log(
     `EXPERIENCE_QR_READY ${JSON.stringify({
@@ -138,6 +143,8 @@ try {
       botName,
       shareUrl,
       qrPngPath,
+      qrRelativePath,
+      qrGenerated: Boolean(qrPngPath),
     })}`,
   );
 

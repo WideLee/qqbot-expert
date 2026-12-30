@@ -266,6 +266,39 @@ async function main(): Promise<void> {
       assert.equal(proxiedInstall.status, 403);
     });
 
+    await runCase('core: chat-login refuses to issue QR when bot server is not running', async () => {
+      const rootDir = findWorkspaceRoot();
+      const loginCandidates = [
+        path.join(rootDir, 'scripts/qqbot/scripts/chat-login.mjs'),
+        path.join(rootDir, 'skills/qqbot-dev/scripts/chat-login.mjs'),
+      ];
+      const loginPath = loginCandidates.find((p) => fs.existsSync(p));
+      assert.ok(loginPath, `chat-login.mjs not found in: ${loginCandidates.join(', ')}`);
+      const net = await import('node:net');
+      const freePort = await new Promise<number>((resolve, reject) => {
+        const srv = net.createServer();
+        srv.listen(0, '127.0.0.1', () => {
+          const p = (srv.address() as { port: number }).port;
+          srv.close(() => resolve(p));
+        });
+        srv.on('error', reject);
+      });
+      let exitedNonZero = false;
+      let stdout = '';
+      try {
+        execFileSync(process.execPath, [loginPath, '--port', String(freePort), '--no-ascii'], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          cwd: rootDir,
+        });
+      } catch (err) {
+        exitedNonZero = true;
+        stdout = String((err as { stdout?: string }).stdout ?? '');
+      }
+      assert.equal(exitedNonZero, true, 'Expected chat-login to exit non-zero when server is down');
+      assert.ok(stdout.includes('QR_SERVER_NOT_RUNNING'), `Expected QR_SERVER_NOT_RUNNING, got: ${stdout}`);
+    });
+
     await runCase('core: plugin-cli lifecycle (scaffold, audit blocks malicious, add, list, eject, remove)', async () => {
       const rootDir = findWorkspaceRoot();
       const cliCandidates = [
