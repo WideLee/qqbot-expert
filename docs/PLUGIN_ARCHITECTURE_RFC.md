@@ -1,6 +1,6 @@
 # RFC：QQBotExpert 可插拔微内核与去中心化插件生态设计
 
-- **状态**：Draft（待评审）
+- **状态**：Approved（4 项核心架构决策已确认，待分期实施）
 - **分支**：`feat/plugin-architecture-rfc`
 - **基线版本**：`v0.1.4`
 - **关联文档**：[ARCHITECTURE.md](ARCHITECTURE.md)、[WEBUI_DESIGN_SPEC.md](WEBUI_DESIGN_SPEC.md)、[AGENTS.md](../packages/starter/AGENTS.md)
@@ -298,7 +298,7 @@ export interface PluginWebEntry {
 ### 4.4 构建与 Docker 打包泛化
 
 - 根 [package.json](../package.json) 新增统一脚本 `node packages/starter/scripts/build-plugins.mjs`，按发现列表自动编译有 `tsconfig.json` 的 `modules/*` 与 `local/plugins/*`，不再硬编码 `@qqbot/module-group-summary`；
-- [Dockerfile](../packages/starter/Dockerfile) 移除硬编码 `COPY modules/group-summary/package.json`，改为通用复制 `modules/`（及可选构建参数控制的 `local/plugins/`，见第 9.2 节开放问题）。
+- [Dockerfile](../packages/starter/Dockerfile) 移除硬编码 `COPY modules/group-summary/package.json`，改为通用复制 `packages/` 与 `modules/`；**正式环境部署（CloudRun）约定先将所需外部插件执行 `plugin:eject` 迁入 `modules/`，整个 `local/` 目录（含 `local/plugins/`、`local/secrets.json`、`local/qqbot.db`）100% 永不进入镜像与 Git**，确保线上构建确定、可审计、零敏感泄露。
 
 ---
 
@@ -456,6 +456,17 @@ export function createScopedSecretStore(
 | 未声明的外部域名 | **提示** | 提取硬编码 `http(s)://` 域名供用户与 Agent 快速审阅 |
 | 路径穿越校验 | **阻断** | tarball 解压条目包含 `..` 或绝对路径，直接拒绝解压 |
 
+#### 可配置安装门禁（Install Gates，预留扩展）
+
+除了默认内置的阻断项，CLI 与 Agent 在安装第三方插件前**预留可插拔门禁钩子**，展示新增 npm 依赖与权限报告后，主动询问用户是否开启/试用增强门禁（可通过 `--gates` 或配置文件持久化）：
+
+- `dep-review`（默认开启）：列出新增外部 npm 依赖与来源，交由用户/Agent 审阅后再安装；
+- `ignore-scripts`（默认开启）：强制 `npm install --ignore-scripts`，阻止生命周期脚本执行；
+- `e2e-sandbox`（默认开启，可按需放宽）：在临时无头仿真器中跑通插件自带 E2E，失败自动回滚；
+- `strict-audit`（可选增强）：严格拦截未在 `permissions` 声明的外网域名、动态执行与敏感路径访问。
+
+> 注：面向小白用户时，默认安静跑完基础门禁；命中外部依赖或风险提示时再用大白话询问“检测到这个插件要装 X 个额外组件 / 需要联网访问 xxx，是否继续安装并跑一遍本地安全检查？”。
+
 ### 6.3 运行时故障隔离与可观测性
 
 - 所有插件生命周期钩子（`setup`、`beforeEvent`、`onEvent`、`afterSend`、`schedules[].run`、路由 `handler`）统一由 `BotRuntime` 包裹 `try/catch` + 异常计数；
@@ -520,15 +531,15 @@ export function createScopedSecretStore(
 | **Phase 2：去中心化 CLI、WebUI 插件中心与 Skill** | `plugin-cli.mjs`（`search` / `add` / `list` / `update` / `remove` / `eject` / `scaffold`）；静态安全扫描 + `--ignore-scripts` + 失败回滚；`local/plugins.lock.json`；WebUI 升级插件中心页（含搜索与来源徽标）；`SKILL.md` + `references/plugin-ecosystem.md` + `init-project.mjs` 同步 | `skills/qqbot-dev/scripts/plugin-cli.mjs`、`server/index.ts`、`web/pages/ModulesPage.tsx`、`skills/qqbot-dev/SKILL.md`、`skills/qqbot-dev/references/plugin-ecosystem.md` | Mock/离线环境下 E2E 跑通本地目录安装 → E2E 门禁 → `eject` 至 `modules/` → 冲突覆盖 → `remove`；恶意清单/保留密钥/postinstall 被正确阻断 |
 | **Phase 3：管理端系统插件化与槽位开放** | 拆分 `builtin-analytics`、`builtin-conversations`、`builtin-events`、`builtin-schedules` 为内置系统插件；落地 `overview-widget`、`analytics-widget`、`message-renderer`、`settings-tab` 槽位与 React `ErrorBoundary` | `packages/starter/plugins/builtin-*`、`web/pages/{Overview,Analytics,Conversations,Events,Schedules,Settings}Page.tsx` | 停用任意系统插件后侧边栏自动隐藏、其他功能与登录不受影响；示例自定义 `message-renderer` 与 `overview-widget` 正常工作 |
 
-### 9.2 待拍板开放问题（Open Questions）
+### 9.2 已确认架构决策（ADR 决议）
 
-在正式启动 Phase 1 编码前，需确认以下 4 个产品与工程决策：
+以下 4 项核心决策已评审确认，作为 Phase 1–3 实施基线：
 
-1. **官方精选玩法插件存放目录**：继续放在仓内 `modules/`（例如 `modules/group-summary`），还是单独拆出 `plugins-official/`？
-   - *建议*：继续保留 `modules/`（路径最直观、无需迁移既有引用；`init-project.mjs` 打包干净底座时照常排除业务模块即可）。
-2. **第三方插件 npm 依赖策略**：允许社区插件自带外部 npm 依赖（用 `--ignore-scripts` 安装），还是首期倡导零额外依赖/仅依赖宿主能力？
-   - *建议*：允许声明依赖但默认强制 `--ignore-scripts` 安装，并在安装前把新增依赖列表展示给用户/Agent 快审；官方文档强烈鼓励复用 `@qqbot/sdk`、`@resvg/resvg-js` 等宿主能力保持轻量。
-3. **CloudRun 上云时的托管插件打包策略**：用户本地在 `local/plugins/*` 安装的第三方插件，上云构建 Docker 镜像时是否打包进去？
-   - *建议*：仅打包 **白名单声明且锁在 `local/plugins.lock.json` 中的插件**（绝不打包 `local/secrets.json` 与 `local/qqbot.db`）；若需要云端长期定制，推荐部署前先 `plugin:eject` 进 `modules/`。
-4. **内置系统插件的停用护栏**：是否允许用户停用所有 4 个内置系统插件？
-   - *建议*：全部 4 个（统计、会话、事件流、定时中心）均允许停用，但「连接设置」「管理员密码」「插件中心」与 `npm run doctor` 诊断接口强制留在微内核中不可停用，确保任何情况下都不会把自己锁死在后台外。
+1. **官方精选玩法插件目录 → 保留 `modules/`**
+   - 官方精选插件（如 `modules/group-summary`）继续放在本仓库 `modules/` 目录，路径直观且零迁移成本；初始化干净底座时仍保持空业务，用户可通过 `npm run plugin:add <官方短名>` 按需安装。
+2. **第三方插件 npm 依赖与安全门禁 → 审阅放行 + 预留可配置门禁**
+   - 允许社区插件声明外部 npm 依赖，安装前向用户展示依赖清单与扫描报告供审阅；默认启用 `--ignore-scripts` 与无头 E2E 试跑门禁，并预留可插拔门禁钩子（`dep-review` / `ignore-scripts` / `e2e-sandbox` / `strict-audit`），安装前可按需询问用户是否试用或收紧门禁。
+3. **CloudRun 正式上云插件策略 → 上云前须先 `plugin:eject` 迁入 `modules/`**
+   - 生产 Docker 镜像仅打包 `packages/` 与 `modules/`，**整个 `local/` 目录（含 `local/plugins/`、`local/secrets.json`、`local/qqbot.db`）100% 永不进镜像与 Git**；本地体验完毕准备正式上云时，由 `plugin:eject` 将插件固化到 `modules/`，保证线上构建完全确定、可审计、零敏感泄露。
+4. **内置系统插件停用护栏 → 4 个系统插件均可停用，必备底座留内核**
+   - 统计、会话、事件流、定时中心 4 个内置系统插件均可按需停用或替换；QQ 连接与传输、管理员鉴权与登录、插件中心、`npm run doctor` 诊断接口等必备基础能力留在微内核中不可停用，确保后台永远可用、不会被锁死。
