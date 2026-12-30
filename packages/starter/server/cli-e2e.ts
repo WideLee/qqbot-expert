@@ -268,7 +268,12 @@ async function main(): Promise<void> {
 
     await runCase('core: plugin-cli lifecycle (scaffold, audit blocks malicious, add, list, eject, remove)', async () => {
       const rootDir = findWorkspaceRoot();
-      const cliPath = path.join(rootDir, 'skills/qqbot-dev/scripts/plugin-cli.mjs');
+      const cliCandidates = [
+        path.join(rootDir, 'scripts/qqbot/scripts/plugin-cli.mjs'),
+        path.join(rootDir, 'skills/qqbot-dev/scripts/plugin-cli.mjs'),
+      ];
+      const cliPath = cliCandidates.find((p) => fs.existsSync(p));
+      assert.ok(cliPath, `plugin-cli.mjs not found in: ${cliCandidates.join(', ')}`);
       const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-plugin-cli-'));
       try {
         fs.mkdirSync(path.join(wsDir, 'packages/starter'), { recursive: true });

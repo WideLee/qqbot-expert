@@ -59,7 +59,22 @@ const PROJECT_SCRIPTS = [
   'share-community.mjs',
   'verify-project.mjs',
   'upgrade-base.mjs',
+  'plugin-cli.mjs',
 ];
+
+const PLUGIN_PACKAGE_SCRIPTS = {
+  'build:plugins': 'node packages/starter/scripts/build-plugins.mjs',
+  'plugin:search': 'node scripts/qqbot/scripts/plugin-cli.mjs search',
+  'plugin:audit': 'node scripts/qqbot/scripts/plugin-cli.mjs audit',
+  'plugin:add': 'node scripts/qqbot/scripts/plugin-cli.mjs add',
+  'plugin:list': 'node scripts/qqbot/scripts/plugin-cli.mjs list',
+  'plugin:enable': 'node scripts/qqbot/scripts/plugin-cli.mjs enable',
+  'plugin:disable': 'node scripts/qqbot/scripts/plugin-cli.mjs disable',
+  'plugin:update': 'node scripts/qqbot/scripts/plugin-cli.mjs update',
+  'plugin:remove': 'node scripts/qqbot/scripts/plugin-cli.mjs remove',
+  'plugin:eject': 'node scripts/qqbot/scripts/plugin-cli.mjs eject',
+  'plugin:scaffold': 'node scripts/qqbot/scripts/plugin-cli.mjs scaffold',
+};
 
 function copyCleanTree(src, dest) {
   fs.cpSync(src, dest, {
@@ -177,13 +192,18 @@ try {
     filter: (p) => !['node_modules', 'dist', 'local'].includes(path.basename(p)),
   });
 
-  // Preserve user module wiring files in memory
+  // Preserve legacy manual wiring files only if they contain custom module imports
   const savedFiles = new Map();
   const changedUpstreamFiles = [];
   for (const rel of PRESERVED_FILES) {
     const abs = path.join(targetDir, rel);
-    if (fs.existsSync(abs)) {
-      savedFiles.set(rel, fs.readFileSync(abs));
+    if (!fs.existsSync(abs)) continue;
+    const text = fs.readFileSync(abs, 'utf8');
+    const hasLegacyCustomWiring =
+      (rel.endsWith('main.ts') || rel.endsWith('cli-e2e.ts') || rel.endsWith('registry.tsx')) &&
+      /@qqbot\/module-|from\s+['"]\.\.\/\.\.\/\.\.\/\.\.\/modules\//.test(text);
+    if (hasLegacyCustomWiring) {
+      savedFiles.set(rel, Buffer.from(text, 'utf8'));
     }
   }
 
@@ -218,6 +238,27 @@ try {
 
   const opsScriptsRefreshed = refreshProjectOpsScripts(targetDir, sourceDir);
 
+  // Merge missing plugin:* and build:plugins scripts into package.json safely
+  const rootPkgPath = path.join(targetDir, 'package.json');
+  const addedScripts = [];
+  if (fs.existsSync(rootPkgPath)) {
+    try {
+      const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+      rootPkg.scripts = rootPkg.scripts && typeof rootPkg.scripts === 'object' ? rootPkg.scripts : {};
+      for (const [k, v] of Object.entries(PLUGIN_PACKAGE_SCRIPTS)) {
+        if (!rootPkg.scripts[k]) {
+          rootPkg.scripts[k] = v;
+          addedScripts.push(k);
+        }
+      }
+      if (addedScripts.length > 0) {
+        fs.writeFileSync(rootPkgPath, `${JSON.stringify(rootPkg, null, 2)}\n`, 'utf8');
+      }
+    } catch {
+      // keep user package.json untouched on parse error
+    }
+  }
+
   const nextMeta = {
     ...currentMeta,
     repo: repoConfig.fullName,
@@ -245,8 +286,11 @@ try {
     })}`,
   );
   if (changedUpstreamFiles.length > 0) {
-    console.log('提示：以下接线文件上游有更新，已按你的本地版本保留，如需对照合并请查看：');
+    console.log('提示：以下旧版接线文件上游有更新，已按你的本地版本保留（新底座已支持插件自动发现，如无特殊定制可对照新版精简）：');
     for (const rel of changedUpstreamFiles) console.log(`  - ${rel}`);
+  }
+  if (addedScripts.length > 0) {
+    console.log(`已自动补充插件管理脚本：${addedScripts.join(', ')}`);
   }
   console.log('建议立即运行构建与无头回归测试：npm run build && npm test && npm run test:e2e');
 } finally {

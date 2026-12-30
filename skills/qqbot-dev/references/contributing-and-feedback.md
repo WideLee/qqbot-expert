@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **QQ 平台侧问题**（持续 `5xx`、`4914`/`4915` 封禁、白名单或权限同步异常） | **QQ机器人开放平台小助手**（QQ：`3889000008`） | `npm run doctor -- --ticket` · <https://bot.q.qq.com/s/uckE84ipNe> |
 | **框架 / SDK / Starter / WebUI / Skill Bug 或改进建议** | **GitHub Issues** | `npm run report:issue` · <https://github.com/WideLee/qqbot-expert/issues/new/choose> |
-| **晒机器人作品、分享可复用 `modules/<id>/` 模块、交流玩法** | **GitHub Discussions（Show & Tell）** | `npm run share:community` · <https://github.com/WideLee/qqbot-expert/discussions> |
+| **晒机器人作品、分享可复用插件（带 `qqbot-plugin.json` 与 Topic `qqbot-expert-plugin`）、交流玩法** | **GitHub Discussions（Show & Tell）** | `npm run share:community` · <https://github.com/WideLee/qqbot-expert/discussions> |
 
 > **安全红线**：所有上报内容必须经过脱敏，**绝不包含** `AppSecret`、LLM API Key、`ADMIN_ACCESS_TOKEN`、`local/secrets.json` 或真实群聊正文。
 
@@ -89,14 +89,14 @@ npm run share:community -- --kind module --name "群投票管家 (group-poll)" -
   # 无网络或代理受限时可直接用内置模板：
   node <skill>/scripts/init-project.mjs --offline --dir ./my-qqbot
   ```
-  先尝试从 GitHub 最新 Release（或 `main`）拉取干净的 `packages/sdk` + `packages/starter`（8s 超时），失败则自动回退到 Skill 内置的 `assets/starter-template.tar.gz`；同时自动把 `login:chat`、`doctor`、`report:issue`、`share:qr`、`share:community`、`docs:lookup`、`upgrade:base` 等运维脚本注入新项目的 `scripts/qqbot/` 与 `package.json`，执行 `npm install`（仅拉取公共三方包），并写入 `.qqbot-base.json`。
-- **老项目安全升级底座（严格保留 `modules/`、`local/` 与模块接线文件）**：
+  先尝试从 GitHub 最新 Release（或 `main`）拉取干净的 `packages/sdk` + `packages/starter`（8s 超时），失败则自动回退到 Skill 内置的 `assets/starter-template.tar.gz`；同时自动把 `login:chat`、`doctor`、`report:issue`、`share:qr`、`share:community`、`docs:lookup`、`verify`、`upgrade:base` 与全部 `plugin:*` 命令注入新项目的 `scripts/qqbot/` 与 `package.json`，执行 `npm install`（仅拉取公共三方包），并写入 `.qqbot-base.json`。
+- **老项目安全升级底座（严格保留 `modules/` 与 `local/`，旧版手动接线文件仅在检测到自定义导入时保留）**：
   ```bash
   npm run upgrade:base
   # 或从 Skill 目录调用：
   node <skill>/scripts/upgrade-base.mjs --dir ./my-qqbot
   ```
-  升级前自动备份到 `.qqbot-backup-<timestamp>/`，同样支持 GitHub 在线优先与内置模板离线兜底，升级后提醒运行 `npm run build && npm test && npm run test:e2e`。
+  升级前自动备份到 `.qqbot-backup-<timestamp>/`，同样支持 GitHub 在线优先与内置模板离线兜底，升级后提醒运行 `npm run verify`（包含 `build`、`ui:check-colors`、`ui:check-buttons`、`test`、`test:e2e`）。
 
 ---
 

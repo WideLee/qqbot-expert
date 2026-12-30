@@ -211,21 +211,26 @@ function safeCopyDir(src, dest) {
 }
 
 function verifyTarSafe(tarPath) {
-  const listing = execFileSync('tar', ['-tvzf', tarPath], {
+  const verboseListing = execFileSync('tar', ['-tvzf', tarPath], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const lines = listing
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  for (const line of lines) {
-    const fileType = line[0];
+  for (const line of verboseListing.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const fileType = trimmed[0];
     if (fileType === 'l' || fileType === 'h' || fileType === 'b' || fileType === 'c' || fileType === 'p') {
-      throw new Error(`Tarball 包含符号链接/硬链接/特殊设备条目，已拒绝解压：${line}`);
+      throw new Error(`Tarball 包含符号链接/硬链接/特殊设备条目，已拒绝解压：${trimmed}`);
     }
-    const tokens = line.split(/\s+/);
-    const entry = tokens[tokens.length - 1] ?? '';
+  }
+
+  const nameListing = execFileSync('tar', ['-tzf', tarPath], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  for (const rawEntry of nameListing.split(/\r?\n/)) {
+    const entry = rawEntry.replace(/\r$/, '');
+    if (!entry) continue;
     if (entry.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(entry)) {
       throw new Error(`Tarball 包含绝对路径条目，已拒绝解压：${entry}`);
     }
@@ -259,6 +264,7 @@ export function auditPluginDirectory(dirPath, gates = new Set(DEFAULT_GATES)) {
   const warnings = [];
   const notes = [];
   const externalDeps = [];
+  const runtimeDeps = [];
   const outboundHosts = new Set();
 
   const bundle = (() => {
@@ -318,7 +324,7 @@ export function auditPluginDirectory(dirPath, gates = new Set(DEFAULT_GATES)) {
           }
         }
       }
-      const deps = {
+      const allDeps = {
         ...(pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {}),
         ...(pkg.devDependencies && typeof pkg.devDependencies === 'object' ? pkg.devDependencies : {}),
         ...(pkg.optionalDependencies && typeof pkg.optionalDependencies === 'object' ? pkg.optionalDependencies : {}),
@@ -329,11 +335,20 @@ export function auditPluginDirectory(dirPath, gates = new Set(DEFAULT_GATES)) {
           ? pkg.bundleDependencies
           : [];
       for (const bName of bundledDeps) {
-        if (typeof bName === 'string' && !deps[bName]) deps[bName] = 'bundled';
+        if (typeof bName === 'string' && !allDeps[bName]) allDeps[bName] = 'bundled';
       }
-      for (const [depName, depVer] of Object.entries(deps)) {
+      for (const [depName, depVer] of Object.entries(allDeps)) {
         if (depName.startsWith('@qqbot/')) continue;
         externalDeps.push({ name: depName, version: String(depVer) });
+      }
+      const installableDeps = {
+        ...(pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {}),
+        ...(pkg.optionalDependencies && typeof pkg.optionalDependencies === 'object' ? pkg.optionalDependencies : {}),
+      };
+      const HOST_PROVIDED = new Set(['react', 'react-dom', 'lucide-react']);
+      for (const [depName, depVer] of Object.entries(installableDeps)) {
+        if (depName.startsWith('@qqbot/') || HOST_PROVIDED.has(depName)) continue;
+        runtimeDeps.push({ name: depName, version: String(depVer) });
       }
       if (externalDeps.length > 0 && gates.has('dep-review')) {
         warnings.push(
@@ -410,6 +425,7 @@ export function auditPluginDirectory(dirPath, gates = new Set(DEFAULT_GATES)) {
     warnings,
     notes,
     externalDeps,
+    runtimeDeps,
     outboundHosts: Array.from(outboundHosts).sort(),
     gates: Array.from(gates),
   };
@@ -622,8 +638,14 @@ async function searchCommunityPlugins(query) {
   }
 }
 
+function resolveStarterDbPath(rootDir) {
+  if (process.env.DB_PATH) return path.resolve(process.env.DB_PATH);
+  if (process.env.LOCAL_DIR) return path.join(path.resolve(process.env.LOCAL_DIR), 'qqbot.db');
+  return path.join(rootDir, 'packages/starter/local/qqbot.db');
+}
+
 function getPluginDbState(rootDir, pluginId) {
-  const dbPath = path.join(rootDir, 'packages/starter/local/qqbot.db');
+  const dbPath = resolveStarterDbPath(rootDir);
   if (!fs.existsSync(dbPath)) return true;
   try {
     const db = new DatabaseSync(dbPath, { readOnly: true });
@@ -639,7 +661,7 @@ function getPluginDbState(rootDir, pluginId) {
 }
 
 function setPluginDbState(rootDir, pluginId, enabled) {
-  const dbPath = path.join(rootDir, 'packages/starter/local/qqbot.db');
+  const dbPath = resolveStarterDbPath(rootDir);
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec(`
@@ -676,7 +698,7 @@ function setPluginDbState(rootDir, pluginId, enabled) {
 }
 
 function purgePluginData(rootDir, pluginId) {
-  const dbPath = path.join(rootDir, 'packages/starter/local/qqbot.db');
+  const dbPath = resolveStarterDbPath(rootDir);
   if (!fs.existsSync(dbPath)) return;
   try {
     const db = new DatabaseSync(dbPath);
@@ -914,10 +936,15 @@ async function installPluginCore(rootDir, repoCfg, spec) {
 
     safeCopyDir(sourceDir, installedDir);
 
-    if (report.externalDeps.length > 0 && fs.existsSync(path.join(installedDir, 'package.json'))) {
-      const npmArgs = ['install', '--no-audit', '--no-fund'];
+    const runtimeDeps = Array.isArray(report.runtimeDeps) ? report.runtimeDeps : [];
+    if (runtimeDeps.length > 0 && fs.existsSync(path.join(installedDir, 'package.json'))) {
+      const npmArgs = ['install', '--no-save', '--no-audit', '--no-fund'];
       if (gates.has('ignore-scripts')) {
         npmArgs.push('--ignore-scripts');
+      }
+      for (const dep of runtimeDeps) {
+        const specStr = dep.version && dep.version !== 'bundled' ? `${dep.name}@${dep.version}` : dep.name;
+        npmArgs.push(specStr);
       }
       execFileSync('npm', npmArgs, { cwd: installedDir, stdio: 'inherit' });
     }
@@ -1195,11 +1222,16 @@ function cmdScaffold(rootDir) {
     path.join(targetDir, 'tsconfig.json'),
     `${JSON.stringify(
       {
-        extends: '../../tsconfig.base.json',
         compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+          esModuleInterop: true,
+          skipLibCheck: true,
+          resolveJsonModule: true,
           outDir: './dist',
           rootDir: './src',
-          moduleResolution: 'NodeNext',
         },
         include: ['src/**/*.ts'],
         exclude: ['src/ui/**'],
@@ -1217,8 +1249,8 @@ function cmdScaffold(rootDir) {
 export function createE2ESuite() {
   return [
     {
-      name: '${id}: responds to ping in C2C',
-      async run(ctx: any) {
+      name: '${id}: responds to ping route',
+      async run(ctx: { baseUrl: string }) {
         const res = await fetch(\`\${ctx.baseUrl}/api/modules/${id}/ping\`);
         assert.equal(res.status, 200);
         const body = (await res.json()) as { ok: boolean };
@@ -1271,14 +1303,14 @@ export default ${camelName}Plugin;
   fs.writeFileSync(
     path.join(targetDir, 'src/ui/entry.tsx'),
     `import React from 'react';
-import { AppCard, TopBar } from '../../../../packages/starter/web/components/index';
+import { AppCard, TopBar } from '@/components/index';
 
 const ${pageCompName}: React.FC = () => (
   <>
     <TopBar title="${id}" />
     <div className="workspace-body">
       <AppCard title="插件已挂载" description="开始在这里定制你的管理界面。">
-        <div className="setting-row-help">源码位置：modules/${id}/</div>
+        <div className="setting-row-help">插件 ID：${id}</div>
       </AppCard>
     </div>
   </>

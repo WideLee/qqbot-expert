@@ -19,6 +19,8 @@
     "web/**/*.tsx",
     "web/types/**/*.d.ts",
     "../../modules/*/src/ui/**/*.ts",
-    "../../modules/*/src/ui/**/*.tsx"
+    "../../modules/*/src/ui/**/*.tsx",
+    "../../local/plugins/*/src/ui/**/*.ts",
+    "../../local/plugins/*/src/ui/**/*.tsx"
   ]
 }

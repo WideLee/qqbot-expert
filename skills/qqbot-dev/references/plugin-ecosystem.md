@@ -46,21 +46,31 @@ npm run plugin:scaffold <id> [--kind feature|middleware|provider|system]
 2. `local/plugins/<id>/`（托管安装的外部插件，版本锁在 `local/plugins.lock.json`）
 3. `packages/starter/plugins/<id>/`（未来内置扩展目录）
 
-- **正式上云前必做 Eject**：CloudRun 生产 `Dockerfile` 只打包 `packages/` 与 `modules/`，整个 `local/`（含 `local/plugins/`、`local/secrets.json`、`local/qqbot.db`）100% 永不进镜像与 Git。上线前执行 `npm run plugin:eject <id>` 固化到 `modules/<id>/`。
+- **正式上云前必做 Eject**：CloudRun 生产 `Dockerfile` 只打包 `packages/` 与 `modules/`，整个 `local/`（包含 `<root>/local/plugins/` 以及运行时数据 `packages/starter/local/secrets.json`、`packages/starter/local/qqbot.db`）100% 永不进镜像与 Git。上线前执行 `npm run plugin:eject <id>` 固化到 `modules/<id>/`。
+- **目录分工说明**：仓库根目录 `<root>/local/` 存托管插件与锁文件（`plugins/`、`plugins.lock.json`）；`packages/starter/local/` 存运行时数据（`qqbot.db`、`secrets.json`、`bot.log`、`bot.pid`）。
 
 ## 4. 安全边界与可配置安装门禁（Install Gates）
 
 - **密钥隔离（`ScopedSecretStore`）**：插件仅能读写自身 `qqbot-plugin.json` `secrets` 白名单中声明的键；内核硬阻断 `qqbot_app_secret`、`admin_session_secret`、`admin_password_hash`、`admin_access_token`。
 - **可配置门禁**（通过 `--gates=dep-review,ignore-scripts,e2e-sandbox,strict-audit` 指定）：
-  - `dep-review`（默认开）：列出新增外部 npm 依赖供用户/Agent 审阅；
+  - `dep-review`（默认开）：列出新增外部 npm 依赖（含 `dependencies`/`devDependencies`/`optionalDependencies`/`bundledDependencies`）供用户/Agent 审阅；
   - `ignore-scripts`（默认开）：阻断 `preinstall`/`install`/`postinstall`/`prepare` 并强制 `npm install --ignore-scripts`；
-  - `e2e-sandbox`（默认开）：安装后自动跑无头 E2E 验证，失败自动回滚；
-  - `strict-audit`（可选增强）：严格拦截未声明外网域名、动态代码执行（`eval`/`new Function`）与 `child_process`。
+  - `e2e-sandbox`（默认开）：安装后自动跑无头 E2E 验证，失败自动回滚（需先构建 `packages/starter/dist/server/cli-e2e.js`，插件测试需在 `entry.server` 的 `setup()` 中返回 `e2eSuite` 字段）；
+  - `strict-audit`（可选增强）：严格拦截未声明外网域名、`process.env` 读取、动态代码执行（`eval`/`new Function`）与 `child_process`。
 - **Agent 对话礼仪**：安装社区第三方插件前，先用大白话向用户说明来源、外部依赖与权限摘要，经确认后再落盘。
 
-## 5. 如何发布自己的社区插件
+## 5. 可移植插件规范 & 发布自己的社区插件
 
-1. 新建公开 GitHub 仓库（如 `qqbot-plugin-<name>`），运行 `npm run plugin:scaffold <id>` 参考结构；
+编写同时兼容 `local/plugins/<id>/`（深度 3）与 `modules/<id>/`（深度 2）的可移植插件，请遵守两条规范：
+1. **UI 导入使用宿主别名**：统一从 **`@/components/index`**（而非 `../../../../packages/...` 相对路径）导入 `AppCard`、`TopBar`、`AppButton` 等组件；图标统一从 `lucide-react` 导入。
+2. **独立自包含 `tsconfig.json`**：直接写全 `target` / `module: "NodeNext"` / `moduleResolution: "NodeNext"` / `outDir: "./dist"` / `rootDir: "./src"`，**不要写相对路径 `"extends": "../../tsconfig.base.json"`**（也建议省略 `declaration: true` 避免 TS4023）。
+3. **前端槽位与图标白名单**：
+   - `uiSlots` 支持 5 种 `slot`：`nav`（对应 `entry.web` 导出的 `navPages[slot.path]`）、`overview-widget` / `analytics-widget`（对应 `widgets[slot.id]`）、`message-renderer`（对应 `messageRenderers[]`）、`settings-tab`（对应 `settingsTabs[slot.id]`）。
+   - `slot.icon` 目前内置映射 16 个 Lucide 图标：`Activity`、`BarChart3`、`Bot`、`CalendarClock`、`Coins`、`FileBarChart2`、`Lightbulb`、`MessageSquare`、`Package`、`Puzzle`、`Shield`、`Sparkles`、`TrendingUp`、`Users`、`Wallet`、`Wrench`（其余名称自动回退 `Puzzle`）。
+4. **E2E 测试挂载方式**：`src/e2e.ts` 需在 `entry.server` 的 `setup()` 返回值里作为 `e2eSuite` 数组暴露，`entry.e2e` 字段仅作清单声明，不会脱离 `setup()` 单独执行。
+
+发布到 GitHub 社区的步骤：
+1. 新建公开 GitHub 仓库（如 `qqbot-plugin-<name>`），运行 `npm run plugin:scaffold <id>` 生成标准可移植结构；
 2. 根目录放置 `qqbot-plugin.json`（声明 `id`、`name`、`version`、`kind`、`entry`、`uiSlots`、`capabilities`、`secrets`、`permissions`）并附上无头 `src/e2e.ts`；
 3. 在 GitHub 仓库 Settings → Topics 添加 **`qqbot-expert-plugin`**；
 4. 无需提 PR 或等待人工审核，全球用户即可通过 `npm run plugin:search` 与插件中心搜到并安装。

@@ -13,7 +13,7 @@
    - 仅使用 `--ds-*` 三层语义变量（基础中性色 `--ds-neutral-*` → 语义角色 → 交互状态），**严禁在 CSS/TSX 中硬编码 `#hex` 颜色**。
    - 自动同时兼容 `:root` 浅色（QQBot 灰白清爽风）与 `[data-theme="dark"]` 暗色（黑曜石石板风），持久化于 `localStorage('qqbot_theme')`。
    - 静态信息卡片禁止 hover 灰底、位移或缩放；可点击行 hover 使用 `--ds-item-hover-bg`。
-4. **标准公共组件清单**（Starter 内导出 `@qqbot/starter/web-ui` / `packages/starter/web/components/index.tsx`）：
+4. **标准公共组件清单**（Starter 与所有插件统一使用路径别名 `@/components/index`，源码位于 `packages/starter/web/components/index.tsx`）：
    - `AppButton`：`variant` 仅限 `'default' | 'primary' | 'outline' | 'ghost' | 'text' | 'danger' | 'danger-text'`；`size` 固定 `26 / 30 / 34px`（`small` / `medium` / `large` / `inline`）。
    - `AppCard`：`title`、`description`、`actions`（注意**不是** `extra`）、`flush`、`borderlessHeader`。
    - 其余常用：`TopBar`、`SearchInput`、`AppPillTabs`、`AppStatusBadge`、`AppKpiGrid`、`AppDrawer`、`AppEmptyState`、`AppInput`、`SecretInput`、`AppSwitch`、`AppTextarea`。

@@ -17,7 +17,7 @@ npm run doctor -- --json
 `npm run doctor` 会自动完成：
 - 检查服务进程是否存活、是否有**多进程重复启动导致 WebSocket 互踢**；
 - 在线拉取 `/api/diagnostics`（含运行模式、WS 状态/延迟/重连次数、脱敏凭证状态、群权限开关、定时任务、最近异常与降级事件、`autoHints`）；
-- **服务挂掉或未启动时自动回退离线模式**：只读检查 `local/secrets.json` 键存在性（绝不打印明文）、`local/qqbot.db` 最近异常事件和 `local/bot.log` 末 40 行（正则自动脱敏）。
+- **服务挂掉或未启动时自动回退离线模式**：只读检查 `packages/starter/local/secrets.json` 键存在性（绝不打印明文）、`packages/starter/local/qqbot.db` 最近异常事件和 `packages/starter/local/bot.log` 末 40 行（正则自动脱敏）。
 
 ---
 
@@ -48,7 +48,7 @@ npm run doctor -- --json
 查看 `recentIssues` 与 `eventCounts` 中的 `decision`、`errCode`、`diagnosis`：
 - **`decision = ignored`**：
   - 模块被停用（检查 `runtime.mountedModules[].enabled`）；
-  - 消息未命中关键词/指令（检查对应模块触发规则，如 `modules/<id>/src/index.ts`）。
+  - 消息未命中关键词/指令（检查对应插件触发规则，如 `modules/<id>/src/index.ts` 或 `local/plugins/<id>/src/index.ts`）。
 - **`decision = degraded`（柔性降级，多为权限/窗口限制）**：
   - `40034105`：群主动发言开关未打开 → 让群主在手机 QQ 群资料卡打开「机器人主动在群聊内发言」；
   - `40054013`：用户关闭了接收主动消息 → 不重试，改用被动回复；
@@ -99,7 +99,7 @@ npm run doctor -- --json
 1. **引导联系官方支持账号**：
    - **QQ机器人开放平台小助手**（QQ 号：`3889000008`）
    - 直达链接：`https://bot.q.qq.com/s/uckE84ipNe`
-   - 直接向用户展示官方二维码图片（纯白底色高对比版）：`assets/qqbot-support-assistant-qr.png`（扫码即可添加或发起反馈）。
+   - 直接向用户展示官方二维码图片（纯白底色高对比版）：`<skill>/assets/qqbot-support-assistant-qr.png`（初始化项目内位于 `scripts/qqbot/assets/qqbot-support-assistant-qr.png`），扫码即可添加或发起反馈。
 2. **生成可直接复制粘贴的完整反馈模板**：
    - 由 Agent 自己运行 `npm run doctor -- --ticket`（或读取 `GET /api/diagnostics` 的 `supportEscalation.readyToCopyText`），把下面信息**原样放进代码块**交给用户一键复制发送（绝不含 `AppSecret` / API Key / 消息正文隐私）：
 
@@ -133,7 +133,7 @@ npm run report:issue -- --type bug --title "[Bug] 简要现象"
 
 ---
 
-## 5. 回复用户的收尾标准
+## 6. 回复用户的收尾标准
 1. 一句话先说结论（比如：“查到了，机器人其实收到了你的消息，但群里没打开主动发言开关”）；
 2. 给出 1–2 个用户马上就能点/做的操作，不堆砌协议术语；
-3. 如果代码问题由 Agent 自己修掉了，按 SOP 跑完 `npm run build && npm test && npm run test:e2e` 并告诉用户已验证通过。
+3. 如果代码问题由 Agent 自己修掉了，按 SOP 跑完 `npm run verify`（或 `build && ui:check-colors && ui:check-buttons && test && test:e2e`）并告诉用户已验证通过。

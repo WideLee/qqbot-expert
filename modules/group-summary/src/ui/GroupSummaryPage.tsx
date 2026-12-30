@@ -13,7 +13,7 @@ import {
   AppTextarea,
   SecretInput,
   TopBar,
-} from '../../../../packages/starter/web/components/index';
+} from '@/components/index';
 
 interface SummaryOverview {
   groupCount: number;

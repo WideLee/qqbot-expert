@@ -43,7 +43,7 @@ metadata:
 - **WebUI 设计规范**：`references/webui-guidelines.md`
 - **Agent 问题排查手册（自查决策树 + 要什么资料）**：`references/troubleshooting-playbook.md`
 - **社区共建与问题反馈（提 Issue / Discussion）**：`references/contributing-and-feedback.md`
-- **7 个高价值标杆案例**：`references/benchmark-recipes.md`
+- **可开发玩法灵感库（单聊 + 群聊）**：`references/benchmark-recipes.md`
 - **CloudBase CloudRun 一键上云指引**：`references/cloudbase-deploy.md`
 - **可插拔插件生态、GitHub 直搜与 Eject 改造**：`references/plugin-ecosystem.md`
 
@@ -52,11 +52,11 @@ metadata:
 ### 阶段 0：项目环境探测与准备
 - 先检查当前工作目录是否已包含 `packages/starter` 与 `packages/sdk`（运行环境要求 **Node.js >= 22.5.0**，内置 `node:sqlite`）：
   - **已有本 Starter 仓库**：首次使用本地开发服务或跑 E2E 前，确认已安装依赖并构建（`npm install && npm run build -w @qqbot/sdk`）。注：`scripts/chat-login.mjs` 与 `scripts/share-qr.mjs` 已完全零依赖解耦，即使尚未构建 `@qqbot/sdk` 或位于空目录也能先出码绑定。
-  - **独立空目录（用户只装了本 Skill 或 WorkBuddy 插件）**：向用户确认后直接运行 Skill 自带的零依赖初始化脚本，优先从 GitHub（`WideLee/qqbot-expert`）拉取最新**干净无预设业务模块**的底座（8s 超时），**若连不上 GitHub 会自动无缝回退到 Skill 内置的离线模板 `assets/starter-template.tar.gz`（约 120 KB，不含 `node_modules`/`dist`）**，也可直接加 `--offline`：
+  - **独立空目录（用户只装了本 Skill 或 WorkBuddy 插件）**：向用户确认后直接运行 Skill 自带的零依赖初始化脚本，优先从 GitHub（`WideLee/qqbot-expert`）拉取最新**干净无预设业务模块**的底座（8s 超时），**若连不上 GitHub 会自动无缝回退到 Skill 内置的离线模板 `assets/starter-template.tar.gz`（约 146 KB，不含 `node_modules`/`dist`）**，也可直接加 `--offline`：
     ```bash
     node <skill>/scripts/init-project.mjs --dir <目标目录>
     ```
-    初始化时会自动把 `scripts/qqbot/` 运维脚本与 `npm run login:chat / doctor / report:issue / share:qr / share:community / docs:lookup / upgrade:base` 接进新项目的 `package.json`，并写入 `.qqbot-base.json`；后续底座更新运行 `npm run upgrade:base`（自动备份，严格保留 `modules/`、`local/` 与接线文件）。若用户明确只想搭最小 TS 项目，再退回基于 `references/qqbot-2026-api.md` + `@tencent-connect/qqbot-nodejs` 初始化。
+    初始化时会自动把 `scripts/qqbot/` 运维脚本与 `npm run login:chat / doctor / report:issue / share:qr / share:community / docs:lookup / verify / upgrade:base` 以及全部 `plugin:*` 命令接进新项目的 `package.json`，并写入 `.qqbot-base.json`；后续底座更新运行 `npm run upgrade:base`（自动备份，严格保留 `modules/` 与 `local/`，旧版手动接线文件仅在检测到自定义导入时才保留）。若用户明确只想搭最小 TS 项目，再退回基于 `references/qqbot-2026-api.md` + `@tencent-connect/qqbot-nodejs` 初始化。
 
 ### 阶段 1：轻量 Grill-Me 选择题聊需求、提炼产品方案、确认后再开工
 不要拿到一句话就直接建项目写代码，按下面 3 步先和用户对齐：
@@ -93,7 +93,7 @@ metadata:
   3. **模块数据隔离**：使用 `ctx.storage.getModuleKv/setModuleKv` 和 `insertModuleRecord/listModuleRecords`。
   4. **海报渲染**：统一调用 `ctx.poster.renderSvgToPng()`（内置 `@resvg/resvg-js`），不临时乱装 `node-canvas` 或 `puppeteer`。
   5. **严格协议合规**：调用 `@qqbot/sdk` 的 `QQBotClient` 与 `callGracefully()`，通用接口仅重试 `50000000..59999999` 与 `40011027`（流式限流 `50002`/`429` 由 `StreamReplyController` 降速退避）。
-  6. **密钥与隐私隔离**：所有 AppSecret 与模型 API Key 仅存 `local/secrets.json`（插件须在 `qqbot-plugin.json` `secrets` 白名单中声明自有键，内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret` 等保留键）；开启「获取群内全部消息」并接第三方 LLM 前，提醒群主告知群成员。
+  6. **密钥与隐私隔离**：所有 AppSecret 与模型 API Key 仅存 `packages/starter/local/secrets.json`（插件须在 `qqbot-plugin.json` `secrets` 白名单中声明自有键，内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret` 等保留键；外部托管插件目录为根目录 `<root>/local/plugins/`，同样严禁进 Git 或镜像）；开启「获取群内全部消息」并接第三方 LLM 前，提醒群主告知群成员。
 - **机器人交互小 Tips**：
   - **指令型机器人兜底帮助（不要静默不回，也不要强行误匹配）**：在**单聊**与**群聊 `@机器人`**场景下，用户发了非预期内容（如 `hi`/`你好`、空内容、格式写错或未命中任何指令）时，不要什么都不回（会让用户以为机器人故障），也不要把日常寒暄硬解析成业务参数；统一回复一段简短友好的**帮助指引 + 2–3 个可直接复制的示例**（适合时可附快捷按钮）。反之，在**群聊未 `@` 的全量旁听**场景下，未命中触发规则时保持静默，避免打扰群聊。
 
@@ -112,7 +112,7 @@ metadata:
 1. **先顺手铺平最后一步**：交付前运行一次 `npm run login:chat -- --check`：
    - 尚未绑定且之前的绑定码已过期（除非用户明确说“今天先不连 QQ”）：顺手重跑一次 `npm run login:chat`（非阻塞），把当下直接可用的新鲜二维码递到用户面前，避免把过期状态甩给用户让他再催一次；
    - 已经绑定：直接运行 `npm run share:qr`（或复用 `experienceQrPngPath`），把机器人体验二维码与拉群链接放在显眼处，附一句试玩口令；
-   - 如服务尚未启动，顺手拉起后再给出访问地址。
+   - 如服务尚未启动，顺手拉起（`npm run bot:restart -w @qqbot/starter`）后再给出访问地址。
 2. **用户视角优先，工程信息轻量透明、不喧宾夺主**：
    - 按 **「马上怎么用 → 做成了什么与后台地址 → 只需点的 1–2 个手机开关」** 组织回复，结尾用一句轻松提示（想改风格、改时间或放到云上 24 小时在线随时说）；
    - 阶段 3 的验证结果与确有影响的底层改动不必一刀切隐藏，默认用 **1 句人话轻描淡写带过**（如“本地已跑通验证，顺手把构建工具升到了安全版本”）；用户本身是开发者或主动追问时，再完整展开技术细节。
@@ -122,7 +122,7 @@ metadata:
 1. 第一步永远由 Agent 自己运行 `npm run doctor`（或请求 `GET /api/diagnostics`，服务未启动时脚本会自动回退只读检查 `local/qqbot.db` 与脱敏 `bot.log`）；
 2. 按四层决策树（L1 进程与通道 → L2 事件到达 → L3 业务决策/错误码 → L4 云端部署）定位根因，能自己修的代码/进程问题直接修；
 3. 只有本地查不到的平台侧或手机端状态，才用大白话向用户要 **2–3 项最小信息**（如群主身份、时间点、手机开关页截图；**严禁索要 `AppSecret` 明文**）；
-4. 遇到平台侧无法本地解决的问题（如持续 `50000000..59999999`、`4914`/`4915` 状态异常、白名单/权限同步异常）时，运行 `npm run doctor -- --ticket`，直接把**可一键复制的完整反馈内容**（含 `AppID`、北京时间/UTC 时间、`err_code`、`trace_id`、事件/接口、脱敏摘要）与 **QQ机器人开放平台小助手（QQ：`3889000008`，直达链接：`https://bot.q.qq.com/s/uckE84ipNe`，二维码：`assets/qqbot-support-assistant-qr.png`）** 一起贴给用户。
+4. 遇到平台侧无法本地解决的问题（如持续 `50000000..59999999`、`4914`/`4915` 状态异常、白名单/权限同步异常）时，运行 `npm run doctor -- --ticket`，直接把**可一键复制的完整反馈内容**（含 `AppID`、北京时间/UTC 时间、`err_code`、`trace_id`、事件/接口、脱敏摘要）与 **QQ机器人开放平台小助手（QQ：`3889000008`，直达链接：`https://bot.q.qq.com/s/uckE84ipNe`，二维码：`<skill>/assets/qqbot-support-assistant-qr.png`，初始化项目内位于 `scripts/qqbot/assets/qqbot-support-assistant-qr.png`）** 一起贴给用户。
 
 ## 进阶：脱离本地 24 小时在线
 仅当用户明确提出“电脑关机也想让机器人一直在线”或“要公开给陌生人用”时，再阅读 `references/cloudbase-deploy.md`，按 **注册实名 → MCP/`tcb` 扫码授权绑定环境（不手填 SecretId/SecretKey）→ 初始化环境并开通 CloudRun → 部署验证 `/api/health` → 交出完整 `https://<域名>/webhook/qqbot` 回调地址引导用户在 QQ 开放平台回填校验** 的完整闭环推进。

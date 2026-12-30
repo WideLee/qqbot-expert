@@ -76,7 +76,7 @@
    - 新建环境默认**未开通 CloudRun**（未开通时相关 API 可能静默返回空字段）。
    - 优先调用 `manageCloudRun(action="initEnv")` 并轮询 `queryCloudRun(action="envStatus")` 直到 `normal`；
    - 或引导用户在 `https://tcb.cloud.tencent.com/dev?envId=<envId>#/platform-run` 点击「开通云托管」。
-3. **不要使用 `tcb deploy` 快捷命令**，统一走 MCP `manageCloudRun` 或 `tcb cloudrun` 域命令（配合仓库里的 `packages/starter/Dockerfile` 与 `cloudbaserc.json`）：
+3. **不要使用 `tcb deploy` 快捷命令**，统一走 MCP `manageCloudRun` 或 `tcb cloudrun` 域命令（配合仓库根目录构建上下文、`packages/starter/Dockerfile` 与 `packages/starter/cloudbaserc.json`，部署前需将 `cloudbaserc.json` 中的 `{{YOUR_CLOUDBASE_ENV_ID}}` 替换为真实环境 ID）：
    ```bash
    tcb cloudrun deploy -e <envId> -s qqbot-service
    ```
@@ -86,8 +86,9 @@
 ## 第 3 步：部署前安全自检与环境变量注入
 
 动手部署前，向用户一次性确认以下检查项：
+- [ ] **已 Eject 外部插件（必查）**：生产镜像只打包 `packages/` 与 `modules/`，整个 `local/`（含 `local/plugins/`、`secrets.json`、`qqbot.db`）100% 永不进镜像与 Git。若本地在 `local/plugins/` 安装了需要上线的插件，部署前先执行 `npm run plugin:eject <id>` 迁入 `modules/<id>/`；
 - [ ] 目标环境已完成实名认证并开通 CloudRun；
-- [ ] **公网管理端安全红线（必查）**：CloudRun 容器默认 `HOST=0.0.0.0`、`PUBLIC_ADMIN_UI=false`（仅暴露 `/webhook/qqbot` 与 `/api/health`）。若确需在公网打开管理端，可设 `PUBLIC_ADMIN_UI=true`（自动启用 AstrBot 同款账号密码登录 + `HttpOnly` 会话 Cookie，配合 `ADMIN_PASSWORD` 或首启随机密码；忘密码用 `npm run admin:reset`），或设置强随机 `ADMIN_ACCESS_TOKEN`（携带 `Authorization: Bearer <token>` 或 `X-Admin-Token`）；
+- [ ] **公网管理端安全红线（必查）**：CloudRun 容器默认 `HOST=0.0.0.0`、`PUBLIC_ADMIN_UI=false`（此时**全部静态 WebUI 与 `/api/auth/*` 均返回 `403`**，仅暴露 `/webhook/qqbot` 与 `/api/health`；`ADMIN_ACCESS_TOKEN` 仅解锁非 `/api/auth/*` 的后端 API）。若确需在公网打开管理端，必须显式设 `PUBLIC_ADMIN_UI=true`（自动启用账号密码登录 + `HttpOnly` Cookie，可配 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 或首启随机密码；忘密码运行 `npm run admin:reset`），并建议设置 `TRUST_PROXY=true` 与 `COOKIE_SECURE=true`；
 - [ ] 监听端口 `8080` 与 `Dockerfile` 一致，健康检查路径为 `/api/health`；
 - [ ] 若要持久化聊天/事件/海报：已完成真实 CloudBase PostgreSQL / COS 适配器实现并在 `BotRuntime` 接线（当前 `cloudbase-pg.ts` 为占位 Stub），且若连私有网络 TCP 数据库需填真实 VPC ID、子网 ID 与私网地址（**严禁编造 ID**）；
 - [ ] 已准备注入以下云端环境变量（**严禁硬编码到仓库**）：
@@ -95,7 +96,7 @@
   - `QQBOT_SECRET_QQBOT_APP_SECRET`
   - `BOT_TRANSPORT=webhook`
   - `PORT=8080`（容器默认 `HOST=0.0.0.0`）
-  - `PUBLIC_ADMIN_UI=false`（或设 `PUBLIC_ADMIN_UI=true` + `ADMIN_PASSWORD=<强密码>` / `ADMIN_ACCESS_TOKEN=<强随机串>` 开启管理台；若多实例扩缩容，建议固定 `ADMIN_SESSION_SECRET=<32位以上随机串>` 以免跨实例掉登录）
+  - `PUBLIC_ADMIN_UI=false`（或设 `PUBLIC_ADMIN_UI=true` + `ADMIN_PASSWORD=<强密码>`、`TRUST_PROXY=true`、`COOKIE_SECURE=true`；多实例扩缩容建议固定 `ADMIN_SESSION_SECRET=<32位以上随机串>`）
   - 接好适配器后启用：`STORAGE_DRIVER=cloudbase-pg`、`CLOUDBASE_PG_URL`、`MEDIA_DRIVER=cloudbase-cos`
 - [ ] 安全红线：`/api/health` 及所有公网接口严禁回显 `x-cloudbase-context`、完整 `req.headers` 或 `process.env`。
 

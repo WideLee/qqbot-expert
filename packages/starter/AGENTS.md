@@ -9,6 +9,7 @@
   - `src/e2e.ts`（无头端到端回归测试）
   - `src/ui/entry.tsx`（导出 `navPages` / `widgets` / `messageRenderers` / `settingsTabs`）
 - **无需手动修改** `main.ts`、`cli-e2e.ts`、`registry.tsx`、`package.json` 或 `Dockerfile`：后端通过 `plugin-loader.ts` 动态发现加载，前端通过 Vite 虚拟模块 `virtual:qqbot-plugins` 自动挂载，构建通过 `packages/starter/scripts/build-plugins.mjs` 自动编译。
+- **可移植插件规范**：为保证插件在 `local/plugins/<id>/` 与 `modules/<id>/` 间无痛 Eject，UI 代码统一从 `@/components/index` 导入（禁用 `../../../../packages/...` 相对路径），插件 `tsconfig.json` 保持独立自包含（禁用 `"extends": "../../tsconfig.base.json"`）。
 - 可直接运行 `npm run plugin:scaffold <id>` 生成骨架，或通过 `npm run plugin:search / add / eject` 搜索安装与二次改造（详见 `skills/qqbot-dev/references/plugin-ecosystem.md`）。
 - 密钥严格隔离：插件仅可读写在 `qqbot-plugin.json` `secrets` 白名单中声明的自有键；内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret`、`admin_session_secret`、`admin_password_hash`、`admin_access_token`。
 - 数据持久化统一走 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`（使用模块 `id` 作命名空间）；媒体文件统一走 `ctx.media.save(...)`。
@@ -16,17 +17,18 @@
 
 ## 2. WebUI 视觉与组件规范
 
-- 公共组件位置：`packages/starter/web/components/index.tsx`（Starter 内可用 `@/components`，导出包名 `@qqbot/starter/web-ui`；`modules/*` 跨目录引用或按 `tsconfig.web.json` `paths` 配置）。
+- 公共组件位置：`packages/starter/web/components/index.tsx`（Starter 与所有插件统一使用路径别名 **`@/components/index`** 导入，切勿使用 `../../../../packages/...` 相对路径）。
 - 完整组件清单：`TopBar`、`SearchInput`、`AppButton`（`variant`: `'default' | 'primary' | 'outline' | 'ghost' | 'text' | 'danger' | 'danger-text'`）、`AppCard`（`title` / `description` / `actions` / `flush` / `borderlessHeader`）、`AppPillTabs`、`AppEmptyState`、`AppStatusBadge`、`AppInput`、`SecretInput`、`AppSwitch`、`AppTextarea`、`AppKpiGrid`、`AppDrawer`。
 - 颜色只使用 `web/styles/tokens.css` 中的 `--ds-*` 语义令牌（严禁硬编码 hex）；图标强制使用 `lucide-react`，禁止手绘 SVG 图标。
 - 修改样式后必须运行 `npm run ui:check-colors` 和 `npm run ui:check-buttons`。
 
 ## 3. 质量门禁与进程管理
 
-- 每次改完代码必须执行：
+- 每次改完代码必须执行 `npm run verify`（或依次执行）：
   1. `npm run build`
-  2. `npm test`
-  3. `npm run test:e2e`（无头仿真器严格校验 QQBot 2026 契约：字段互斥、60 分钟被动窗口、`msg_seq` 去重、按钮 5×5 上限、PNG 魔数校验）
+  2. `npm run ui:check-colors && npm run ui:check-buttons`
+  3. `npm run test`
+  4. `npm run test:e2e`（无头仿真器严格校验 QQBot 2026 契约：字段互斥、60 分钟被动窗口、`msg_seq` 去重、按钮 5×5 上限、PNG 魔数校验）
 - 本地启停统一使用 `npm run bot:status -w @qqbot/starter` / `npm run bot:restart -w @qqbot/starter`，避免双进程重复连接 WebSocket。
 
 ## 4. 面向普通用户的沟通原则（对话为主控台，全过程零黑话）
@@ -41,14 +43,15 @@
 ## 5. 模块与按钮契约速查（内部编码参考，勿在对话过程念给用户）
 
 ```ts
-// BotModule 必填字段（packages/starter/server/types.ts）
+// QQBotPlugin / BotModule 契约（packages/starter/server/types.ts）
 {
   id: string, name: string, description: string, version: string,
+  kind?: 'system' | 'middleware' | 'provider' | 'feature', priority?: number,
   nav: { path: string, label: string, icon: string },
   setup(ctx: ModuleContext): ModuleRegistrationResult | Promise<ModuleRegistrationResult>
 }
-// ModuleContext 核心能力：storage / media / secrets / llm / poster / getClient() / now() / registerMediaUrl?(fileInfo, url) / recordBusinessEvent(...)
-// ModuleRegistrationResult：{ onEvent?(ev), routes?: ModuleRoute[], schedules?: ModuleSchedule[], e2eSuite?: E2ETestCase[] }
+// ModuleContext 核心能力：storage / media / secrets(ScopedSecretStore) / services / llm / poster / getClient() / now() / registerMediaUrl? / recordBusinessEvent(...)
+// ModuleRegistrationResult：{ beforeEvent?, onEvent?, afterSend?, provides?, getStatusSummary?, dispose?, routes?, schedules?, e2eSuite? }
 
 // KeyboardButton 结构（packages/sdk/src/types.ts）
 {
