@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { promisify } from 'node:util';
 import {
   QrBindStatus,
   createQrBindTask,
@@ -18,9 +20,33 @@ import {
   isRequestSecure,
   type InitialAdminCredentials,
 } from './admin-auth.js';
+import { findWorkspaceRoot } from './plugin-loader.js';
 import { BotRuntime } from './runtime.js';
 import { maskSecretValue } from './secrets.js';
 import type { BotModule, ConversationSummary, EventCategory, EventDecision, ModuleRoute } from './types.js';
+
+const execFileAsync = promisify(execFile);
+
+function resolvePluginCliPath(rootDir: string): string | null {
+  const candidates = [
+    path.join(rootDir, 'scripts/qqbot/scripts/plugin-cli.mjs'),
+    path.join(rootDir, 'skills/qqbot-dev/scripts/plugin-cli.mjs'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
+
+function isLocalLoopbackRequest(req: http.IncomingMessage): boolean {
+  const remote = req.socket.remoteAddress ?? '';
+  const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  const isPublicMode = process.env.PUBLIC_ADMIN_UI === 'true';
+  const hasProxyHeader = Boolean(req.headers['x-forwarded-for'] || req.headers['x-real-ip']);
+  return isLoopback && !isPublicMode && !hasProxyHeader;
+}
 
 export * from './types.js';
 export * from './admin-auth.js';
@@ -724,7 +750,136 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
       }
 
       if (method === 'GET' && pathname === '/api/modules') {
-        sendJson(res, 200, { items: runtime.getMountedModules() });
+        sendJson(res, 200, {
+          items: runtime.getMountedModules(),
+          systemPlugins: runtime.listSystemPlugins(),
+        });
+        return;
+      }
+
+      const sysToggleMatch = pathname.match(/^\/api\/plugins\/system\/([^/]+)\/toggle$/);
+      if (method === 'PUT' && sysToggleMatch) {
+        const sysId = safeDecode(sysToggleMatch[1]);
+        const body = await readJsonObject(req, 16 * 1024);
+        const updated = runtime.setSystemPluginEnabled(sysId, Boolean(body.enabled));
+        if (!updated) {
+          sendJson(res, 404, { error: `System plugin not found: ${sysId}` });
+          return;
+        }
+        sendJson(res, 200, { ok: true, plugin: updated });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/plugins/search') {
+        const q = (parsedUrl.searchParams.get('q') ?? '').trim();
+        const rootDir = findWorkspaceRoot();
+        const cliPath = resolvePluginCliPath(rootDir);
+        if (!cliPath) {
+          sendJson(res, 200, { items: [], offline: true, rateLimited: false });
+          return;
+        }
+        try {
+          const cliArgs = [cliPath, 'search'];
+          if (q) cliArgs.push(q);
+          cliArgs.push('--json');
+          const { stdout } = await execFileAsync(process.execPath, cliArgs, {
+            cwd: rootDir,
+            timeout: 15_000,
+          });
+          const parsed = JSON.parse(stdout || '{}');
+          sendJson(res, 200, parsed);
+        } catch (err) {
+          sendJson(res, 200, {
+            items: [],
+            offline: true,
+            rateLimited: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/plugins/install') {
+        if (!isLocalLoopbackRequest(req)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '为保障云端安全，仅本地工作台（127.0.0.1）支持直接安装插件；正式环境请先在本地 Eject 至 modules/ 后再部署。',
+          });
+          return;
+        }
+        const body = await readJsonObject(req, 16 * 1024);
+        const spec = String(body.spec ?? '').trim();
+        if (!spec || spec.startsWith('-')) {
+          sendJson(res, 400, { ok: false, error: '请填写合法的插件名称或 GitHub 仓库地址' });
+          return;
+        }
+        const rootDir = findWorkspaceRoot();
+        const cliPath = resolvePluginCliPath(rootDir);
+        if (!cliPath) {
+          sendJson(res, 500, { ok: false, error: '未找到 plugin-cli.mjs 脚本' });
+          return;
+        }
+        try {
+          const { stdout } = await execFileAsync(
+            process.execPath,
+            [cliPath, 'add', spec, '--json'],
+            { cwd: rootDir, timeout: 120_000 },
+          );
+          const result = JSON.parse(stdout || '{"ok":true}') as Record<string, unknown>;
+          sendJson(res, result.ok === false ? 400 : 200, result);
+        } catch (err) {
+          const stdout = (err as { stdout?: string })?.stdout;
+          if (stdout) {
+            try {
+              const parsed = JSON.parse(stdout) as Record<string, unknown>;
+              sendJson(res, 400, parsed);
+              return;
+            } catch {
+              // fallback below
+            }
+          }
+          sendJson(res, 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return;
+      }
+
+      const ejectMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/eject$/);
+      if (method === 'POST' && ejectMatch) {
+        if (!isLocalLoopbackRequest(req)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '为保障云端安全，仅本地工作台支持执行 Eject 操作。',
+          });
+          return;
+        }
+        const pluginId = safeDecode(ejectMatch[1]);
+        if (!PLUGIN_ID_RE.test(pluginId)) {
+          sendJson(res, 400, { ok: false, error: `非法插件 ID：${pluginId}` });
+          return;
+        }
+        const rootDir = findWorkspaceRoot();
+        const cliPath = resolvePluginCliPath(rootDir);
+        if (!cliPath) {
+          sendJson(res, 500, { ok: false, error: '未找到 plugin-cli.mjs 脚本' });
+          return;
+        }
+        try {
+          const { stdout } = await execFileAsync(
+            process.execPath,
+            [cliPath, 'eject', pluginId, '--json'],
+            { cwd: rootDir, timeout: 60_000 },
+          );
+          const result = JSON.parse(stdout || '{"ok":true}') as Record<string, unknown>;
+          sendJson(res, result.ok === false ? 400 : 200, result);
+        } catch (err) {
+          sendJson(res, 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
         return;
       }
 
@@ -744,12 +899,19 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
       const exportMatch = pathname.match(/^\/api\/modules\/([^/]+)\/export$/);
       if (method === 'GET' && exportMatch) {
         const moduleId = safeDecode(exportMatch[1]);
+        if (!PLUGIN_ID_RE.test(moduleId)) {
+          sendJson(res, 400, { error: `非法插件 ID：${moduleId}` });
+          return;
+        }
         const mod = runtime.getMountedModules().find((m) => m.id === moduleId);
         if (!mod) {
           sendJson(res, 404, { error: `Module not found: ${moduleId}` });
           return;
         }
-        const modDir = path.resolve(import.meta.dirname, '../../../../modules', moduleId);
+        const rootDir = findWorkspaceRoot();
+        const ownedDir = path.join(rootDir, 'modules', moduleId);
+        const managedDir = path.join(rootDir, 'local/plugins', moduleId);
+        const modDir = fs.existsSync(ownedDir) ? ownedDir : managedDir;
         let manifest: Record<string, unknown> = {
           id: mod.id,
           name: mod.name,
@@ -758,7 +920,9 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
         };
         const files: string[] = [];
         if (fs.existsSync(modDir)) {
-          const manifestFile = path.join(modDir, 'module.json');
+          const manifestFile = fs.existsSync(path.join(modDir, 'qqbot-plugin.json'))
+            ? path.join(modDir, 'qqbot-plugin.json')
+            : path.join(modDir, 'module.json');
           if (fs.existsSync(manifestFile)) {
             try {
               manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as Record<string, unknown>;
@@ -768,7 +932,18 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
           }
           const collect = (dir: string, rel = '') => {
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-              if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'local') continue;
+              if (
+                entry.name === 'node_modules' ||
+                entry.name === 'dist' ||
+                entry.name === 'local' ||
+                entry.name === '.git' ||
+                entry.name === 'secrets.json' ||
+                entry.name.endsWith('.db') ||
+                entry.name.endsWith('.db-wal') ||
+                entry.name.endsWith('.db-shm')
+              ) {
+                continue;
+              }
               const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
               if (entry.isDirectory()) collect(path.join(dir, entry.name), nextRel);
               else files.push(nextRel);

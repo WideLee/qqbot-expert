@@ -1,6 +1,6 @@
 ---
 name: qqbot-dev
-description: "Build, test, debug, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
+description: "Build, test, debug, extend via pluggable plugins, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
   author: QQBotExpert
   version: "0.1.4"
@@ -45,6 +45,7 @@ metadata:
 - **社区共建与问题反馈（提 Issue / Discussion）**：`references/contributing-and-feedback.md`
 - **7 个高价值标杆案例**：`references/benchmark-recipes.md`
 - **CloudBase CloudRun 一键上云指引**：`references/cloudbase-deploy.md`
+- **可插拔插件生态、GitHub 直搜与 Eject 改造**：`references/plugin-ecosystem.md`
 
 ## 开发工作流（SOP）
 
@@ -76,25 +77,23 @@ metadata:
    - **数据/智能来源与管理后台**：信息或 AI 从哪来（公开数据源 / 外部模型 Key / 本地规则），后台能看哪些记录统计、能随手改哪些开关与配置；
    - **需要配合什么**：手机 QQ 群开关、外部 API Key、开启全量群消息接第三方 AI 时的群内隐私告知提醒；
    - **运行方式预期**：默认先在本机运行（电脑开着就能在手机 QQ 使用、零服务器费用），跑顺手后随时一键上云 24 小时在线。
-3. **等待用户确认后再开工（Confirm-Before-Build）**：
-   方案末尾停下来请用户拍板（可附轻选项：“A. 按这个方案开干（推荐）/ B. 调整其中某一项”）。**严禁在同一轮回复里一边贴方案一边直接建项目或写业务代码**（除非用户在首句就给出了完整细则并明确要求直接动工）。
+3. **先查现成插件（复用优先）+ 等待确认后再开工（Confirm-Before-Build）**：
+   - 需求清晰后顺手跑一次 `npm run plugin:search <关键词> --json`（搜索官方仓与 GitHub `topic:qqbot-expert-plugin` 社区插件）。若发现高匹配插件，用大白话给用户一道选择题：**A. 直接装现成的（推荐）/ B. 装完顺手按你的想法二次改造（Eject）/ C. 完全从零按方案定制开发**。
+   - 无论装插件还是从零开发，**方案/权限摘要展示完后停下来等用户拍板**（严禁在同一轮回复里一边贴方案一边直接写代码或装第三方插件，除非用户首句已给出完整细则并明确要求直接动工）。
    - 用户点头确认后再进入阶段 2；此时若本地尚未绑定 QQBot，顺手运行非阻塞 `npm run login:chat`（1 秒返回，独立空目录可直接运行 `node <skill>/scripts/chat-login.mjs`）把二维码递出来，让用户边等开发边扫码。
 
-### 阶段 2：在 Starter 底座里增量实现模块
-- 业务功能统一放在 `modules/<module-id>/` 下（独立目录、独立命名空间，不污染底座内核，不把特定业务的人格预设/LLM 分层强塞进框架）。
-- **新增模块 5 步静态接线清单**（Starter 为显式注册，不会自动扫描）：
-  1. 新建 `modules/<id>/`（含 `package.json`、`tsconfig.json`、`module.json`、`src/index.ts`、`src/e2e.ts`、`src/ui/<Page>.tsx`）；
-  2. `packages/starter/server/main.ts`：导入并加入 `BotRuntime` 的 `modules` 数组；
-  3. `packages/starter/server/cli-e2e.ts`：接入无头 E2E 回归套件；
-  4. `packages/starter/web/modules/registry.tsx`：注册侧边栏导航与管理页 React 组件；
-  5. 根 `package.json` 的 `build` 脚本与 `packages/starter/Dockerfile`：确保构建与上云容器包含新模块。
+### 阶段 2：在 Starter 底座里零接线开发或安装/Eject 插件
+- **自动发现，零手动接线**：业务与扩展插件统一放在 `modules/<id>/`（自有源码）或 `local/plugins/<id>/`（托管安装），根目录放置 `qqbot-plugin.json` 即可被前后端（`plugin-loader.ts` + Vite `virtual:qqbot-plugins`）自动发现加载，**不再需要手改 `main.ts` / `cli-e2e.ts` / `registry.tsx` / `Dockerfile`**。
+- **从零开发**：运行 `npm run plugin:scaffold <id>` 一键生成骨架（含 `qqbot-plugin.json`、`src/index.ts`、`src/e2e.ts`、`src/ui/entry.tsx`）。
+- **安装现成插件**：运行 `npm run plugin:add <官方短名 | owner/repo[@ref]>`；社区第三方插件安装前必须先跑安全扫描（`plugin:audit` 或内置门禁），把**来源、新增外部 npm 依赖、权限与风险提示**用大白话给用户确认后再落盘，默认启用 `--ignore-scripts` 与 E2E 试跑门禁（可选询问是否启用 `strict-audit` 严格门禁）。
+- **二次改造或上云**：对托管插件运行 `npm run plugin:eject <id>` 迁至 `modules/<id>/` 后再修改（**CloudRun 正式上云前须先 Eject**，`local/` 永不进镜像）。详见 `references/plugin-ecosystem.md`。
 - 遵循 6 条防翻车工程护栏：
   1. **前端组件复用**：使用 Starter 的 `App*` 组件、`--ds-*` 令牌与 `lucide-react` 图标；禁止 `transition: all` 和手绘 SVG 图标。
   2. **单进程控制**：本地启停走 `npm run bot:status -w @qqbot/starter` / `bot:restart`，禁止重复起多个 Node 进程顶号。
   3. **模块数据隔离**：使用 `ctx.storage.getModuleKv/setModuleKv` 和 `insertModuleRecord/listModuleRecords`。
   4. **海报渲染**：统一调用 `ctx.poster.renderSvgToPng()`（内置 `@resvg/resvg-js`），不临时乱装 `node-canvas` 或 `puppeteer`。
   5. **严格协议合规**：调用 `@qqbot/sdk` 的 `QQBotClient` 与 `callGracefully()`，通用接口仅重试 `50000000..59999999` 与 `40011027`（流式限流 `50002`/`429` 由 `StreamReplyController` 降速退避）。
-  6. **密钥与隐私隔离**：所有 AppSecret 与模型 API Key 仅存 `local/secrets.json`（`packages/starter/local/` 严禁提交 Git 或打包发人）；开启「获取群内全部消息」并接第三方 LLM 前，提醒群主告知群成员。
+  6. **密钥与隐私隔离**：所有 AppSecret 与模型 API Key 仅存 `local/secrets.json`（插件须在 `qqbot-plugin.json` `secrets` 白名单中声明自有键，内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret` 等保留键）；开启「获取群内全部消息」并接第三方 LLM 前，提醒群主告知群成员。
 - **机器人交互小 Tips**：
   - **指令型机器人兜底帮助（不要静默不回，也不要强行误匹配）**：在**单聊**与**群聊 `@机器人`**场景下，用户发了非预期内容（如 `hi`/`你好`、空内容、格式写错或未命中任何指令）时，不要什么都不回（会让用户以为机器人故障），也不要把日常寒暄硬解析成业务参数；统一回复一段简短友好的**帮助指引 + 2–3 个可直接复制的示例**（适合时可附快捷按钮）。反之，在**群聊未 `@` 的全量旁听**场景下，未命中触发规则时保持静默，避免打扰群聊。
 

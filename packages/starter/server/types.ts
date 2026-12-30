@@ -296,11 +296,120 @@ export interface IncomingBotEvent {
   data: Record<string, unknown>;
 }
 
+export type PluginKind = 'system' | 'middleware' | 'provider' | 'feature';
+export type PluginSource = 'builtin' | 'local' | 'official' | 'community';
+export type PluginLoadState = 'loaded' | 'error';
+export type BuiltinSystemPluginId =
+  | 'builtin-analytics'
+  | 'builtin-conversations'
+  | 'builtin-events'
+  | 'builtin-schedules';
+
+export type PluginUiSlotName =
+  | 'nav'
+  | 'overview-widget'
+  | 'analytics-widget'
+  | 'message-renderer'
+  | 'settings-tab';
+
+export interface PluginUiSlot {
+  slot: PluginUiSlotName;
+  id?: string;
+  path?: string;
+  label?: string;
+  title?: string;
+  icon?: string;
+  group?: 'main' | 'modules' | 'system';
+  order?: number;
+}
+
+export interface PluginPermissions {
+  fsWrite?: boolean;
+  networkOutbound?: boolean;
+  coreApi?: string[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  kind: PluginKind;
+  description: string;
+  author?: string;
+  license?: string;
+  homepage?: string;
+  compat?: {
+    starter?: string;
+    sdk?: string;
+    node?: string;
+  };
+  entry?: {
+    server?: string;
+    web?: string;
+    e2e?: string;
+  };
+  priority?: number;
+  uiSlots?: PluginUiSlot[];
+  capabilities?: {
+    required?: string[];
+    optional?: string[];
+  };
+  requiredCapabilities?: string[];
+  optionalCapabilities?: string[];
+  businessEvents?: string[];
+  secrets?: string[];
+  permissions?: PluginPermissions;
+}
+
+export interface BeforeEventResult {
+  continue: boolean;
+  event?: IncomingBotEvent;
+  outcome?: EventHandleOutcome;
+}
+
+export interface AfterSendContext {
+  sceneType: 'group' | 'c2c';
+  sceneId: string;
+  msgType: number;
+  content?: string;
+  outboundMsgId?: string;
+  moduleId?: string;
+  createdAt: string;
+}
+
+export interface PluginServiceRegistry {
+  register(name: string, service: unknown): void;
+  get<T = unknown>(name: string): T | undefined;
+  has(name: string): boolean;
+  list(): string[];
+}
+
+export interface SystemPluginInfo {
+  id: BuiltinSystemPluginId;
+  name: string;
+  description: string;
+  path: string;
+  icon: string;
+  enabled: boolean;
+}
+
+export interface FailedPluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  kind: PluginKind;
+  source: PluginSource;
+  dirPath: string;
+  error: string;
+}
+
 export interface ModuleContext {
   readonly moduleId: string;
   readonly storage: StorageAdapter;
   readonly media: MediaStore;
   readonly secrets: SecretStore;
+  readonly services: PluginServiceRegistry;
   readonly llm: LlmProvider;
   readonly poster: PosterRenderer;
   readonly getClient: () => QQBotClient;
@@ -338,6 +447,11 @@ export interface E2ETestCase {
 
 export interface ModuleRegistrationResult {
   onEvent?: (event: IncomingBotEvent) => Promise<EventHandleOutcome | null | void>;
+  beforeEvent?: (event: IncomingBotEvent) => Promise<BeforeEventResult | void> | BeforeEventResult | void;
+  afterSend?: (ctx: AfterSendContext) => Promise<void> | void;
+  provides?: Record<string, unknown>;
+  getStatusSummary?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
+  dispose?: () => Promise<void> | void;
   routes?: ModuleRoute[];
   schedules?: ModuleSchedule[];
   e2eSuite?: E2ETestCase[];
@@ -348,6 +462,11 @@ export interface BotModule {
   name: string;
   description: string;
   version: string;
+  kind?: PluginKind;
+  priority?: number;
+  source?: PluginSource;
+  ejected?: boolean;
+  manifest?: PluginManifest;
   nav: {
     path: string;
     label: string;
@@ -355,6 +474,8 @@ export interface BotModule {
   };
   setup(ctx: ModuleContext): ModuleRegistrationResult | Promise<ModuleRegistrationResult>;
 }
+
+export type QQBotPlugin = BotModule;
 
 export interface RuntimeConfig {
   appId: string;
@@ -370,9 +491,20 @@ export interface MountedModuleInfo {
   name: string;
   description: string;
   version: string;
+  kind: PluginKind;
+  source: PluginSource;
+  loadState: PluginLoadState;
+  loadError?: string;
+  ejected?: boolean;
   enabled: boolean;
   scheduleCount: number;
   routeCount: number;
+  capabilities?: {
+    required: string[];
+    optional: string[];
+  };
+  permissions?: PluginPermissions;
+  secrets?: string[];
   nav: BotModule['nav'];
 }
 

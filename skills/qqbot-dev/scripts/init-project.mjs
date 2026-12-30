@@ -38,6 +38,7 @@ const PROJECT_SCRIPTS = [
   'share-community.mjs',
   'verify-project.mjs',
   'upgrade-base.mjs',
+  'plugin-cli.mjs',
 ];
 
 function copyCleanTree(src, dest) {
@@ -94,6 +95,16 @@ function buildOpsScriptEntries() {
     'share:community': 'node scripts/qqbot/scripts/share-community.mjs',
     verify: 'node scripts/qqbot/scripts/verify-project.mjs',
     'upgrade:base': 'node scripts/qqbot/scripts/upgrade-base.mjs',
+    'plugin:search': 'node scripts/qqbot/scripts/plugin-cli.mjs search',
+    'plugin:audit': 'node scripts/qqbot/scripts/plugin-cli.mjs audit',
+    'plugin:add': 'node scripts/qqbot/scripts/plugin-cli.mjs add',
+    'plugin:list': 'node scripts/qqbot/scripts/plugin-cli.mjs list',
+    'plugin:enable': 'node scripts/qqbot/scripts/plugin-cli.mjs enable',
+    'plugin:disable': 'node scripts/qqbot/scripts/plugin-cli.mjs disable',
+    'plugin:update': 'node scripts/qqbot/scripts/plugin-cli.mjs update',
+    'plugin:remove': 'node scripts/qqbot/scripts/plugin-cli.mjs remove',
+    'plugin:eject': 'node scripts/qqbot/scripts/plugin-cli.mjs eject',
+    'plugin:scaffold': 'node scripts/qqbot/scripts/plugin-cli.mjs scaffold',
   };
 }
 
@@ -109,7 +120,8 @@ function writeCleanStarterFiles(destDir) {
       node: '>=22.5.0',
     },
     scripts: {
-      build: 'npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter && npm run build:web -w @qqbot/starter',
+      build: 'npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter && node packages/starter/scripts/build-plugins.mjs && npm run build:web -w @qqbot/starter',
+      'build:plugins': 'node packages/starter/scripts/build-plugins.mjs',
       test: 'npm test -w @qqbot/sdk',
       'test:e2e': 'node packages/starter/dist/server/cli-e2e.js',
       'ui:check-colors': 'node packages/starter/scripts/check-color-tokens.mjs',
@@ -122,245 +134,6 @@ function writeCleanStarterFiles(destDir) {
     },
   };
   fs.writeFileSync(pkgPath, `${JSON.stringify(cleanPkg, null, 2)}\n`, 'utf8');
-
-  fs.writeFileSync(
-    path.join(destDir, 'packages/starter/server/main.ts'),
-    `import { BotRuntime } from './runtime.js';
-import { listenStarterServer } from './index.js';
-import type { BotModule } from './types.js';
-
-async function loadModules(): Promise<BotModule[]> {
-  // 在这里静态注册你的业务模块，例如：
-  // const mod = await import('@qqbot/module-my-feature');
-  // return [mod.myFeatureModule];
-  return [];
-}
-
-async function main(): Promise<void> {
-  const modules = await loadModules();
-  const runtime = new BotRuntime({ modules });
-  await runtime.start({ enableRealTimers: true });
-
-  const port = Number(process.env.PORT ?? 3210);
-  const started = await listenStarterServer({ runtime, port });
-  console.log(\`QQBot Starter running at \${started.url} (mode=\${runtime.getStatus().mode}, modules=\${modules.map((m) => m.id).join(',') || 'none'})\`);
-  if (started.initialAdminCredentials) {
-    console.log('');
-    console.log('=== QQBot 控制台首次启动初始管理员账号（仅显示一次）===');
-    console.log(\`  地址: \${started.url}\`);
-    console.log(\`  用户名: \${started.initialAdminCredentials.username}\`);
-    console.log(\`  初始密码: \${started.initialAdminCredentials.password}\`);
-    console.log('  提示: 登录后请尽快修改密码；忘记密码可运行 npm run admin:reset 重置。');
-    console.log('');
-  }
-
-  const shutdown = async () => {
-    await started.close();
-    await runtime.stop();
-    process.exit(0);
-  };
-  process.on('SIGINT', () => void shutdown());
-  process.on('SIGTERM', () => void shutdown());
-}
-
-main().catch((err) => {
-  console.error('[starter] fatal:', err);
-  process.exit(1);
-});
-`,
-    'utf8',
-  );
-
-  fs.writeFileSync(
-    path.join(destDir, 'packages/starter/server/cli-e2e.ts'),
-    `import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { BotRuntime } from './runtime.js';
-import { listenStarterServer } from './index.js';
-import type { BotModule } from './types.js';
-
-async function loadModules(): Promise<BotModule[]> {
-  // 在这里接入你的业务模块 E2E 测试套件
-  return [];
-}
-
-async function main(): Promise<void> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-e2e-'));
-  const dbPath = path.join(tmpDir, 'e2e.db');
-  const mediaDir = path.join(tmpDir, 'media');
-  const secretsPath = path.join(tmpDir, 'secrets.json');
-
-  const modules = await loadModules();
-  const runtime = new BotRuntime({
-    dbPath,
-    mediaDir,
-    secretsPath,
-    modules,
-    useSimulator: true,
-  });
-
-  await runtime.start({ enableRealTimers: false });
-  const started = await listenStarterServer({ runtime, port: 0, host: '127.0.0.1', disableAuth: true });
-
-  let passed = 0;
-  let failed = 0;
-
-  async function runCase(label: string, fn: () => Promise<void>): Promise<void> {
-    try {
-      await fn();
-      passed += 1;
-      console.log(\`  PASS  \${label}\`);
-    } catch (err) {
-      failed += 1;
-      console.error(\`  FAIL  \${label}\`);
-      console.error(\`        \${err instanceof Error ? err.stack ?? err.message : String(err)}\`);
-    }
-  }
-
-  console.log(\`\\nRunning QQBot Headless E2E Suite (\${started.url})\`);
-
-  await runCase('core: health and overview endpoints respond 200', async () => {
-    const h = await fetch(\`\${started.url}/api/health\`);
-    assert.equal(h.status, 200);
-    const hj = (await h.json()) as { ok: boolean; status: { mode: string } };
-    assert.equal(hj.ok, true);
-    assert.equal(hj.status.mode, 'mock');
-
-    const o = await fetch(\`\${started.url}/api/overview\`);
-    assert.equal(o.status, 200);
-  });
-
-  const suites = runtime.getModuleE2ESuites();
-  for (const suite of suites) {
-    console.log(\`\\nModule: \${suite.moduleId} (\${suite.moduleName})\`);
-    for (const testCase of suite.cases) {
-      await runCase(\`\${suite.moduleId}: \${testCase.name}\`, () =>
-        testCase.run({
-          simulator: runtime.simulator,
-          baseUrl: started.url,
-          storage: runtime.storage,
-          triggerSchedule: (modId, schId) => runtime.triggerSchedule(modId, schId),
-          getClient: () => runtime.getClient(),
-          listEvents: (filter) => runtime.storage.listEvents(filter),
-        }),
-      );
-    }
-  }
-
-  await runCase('core: events API exposes recorded decision chain', async () => {
-    const res = await fetch(\`\${started.url}/api/events?limit=50\`);
-    assert.equal(res.status, 200);
-    const json = (await res.json()) as { items: Array<{ decision: string }> };
-    assert.ok(Array.isArray(json.items), 'Expected events items array');
-    if (suites.length > 0) {
-      assert.ok(json.items.length >= 1, 'Expected recorded events in observability store');
-    }
-  });
-
-  await runCase('core: admin login, cookie auth, and session protection', async () => {
-    const authDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-auth-e2e-'));
-    const authRuntime = new BotRuntime({
-      dbPath: path.join(authDir, 'auth.db'),
-      mediaDir: path.join(authDir, 'media'),
-      secretsPath: path.join(authDir, 'secrets.json'),
-      modules: [],
-      useSimulator: true,
-    });
-    await authRuntime.start({ enableRealTimers: false });
-    const authServer = await listenStarterServer({ runtime: authRuntime, port: 0, host: '127.0.0.1' });
-    try {
-      const initCreds = authServer.initialAdminCredentials;
-      assert.ok(initCreds && initCreds.username && initCreds.password.length >= 12);
-      const unauth = await fetch(\`\${authServer.url}/api/overview\`);
-      assert.equal(unauth.status, 401);
-      const loginRes = await fetch(\`\${authServer.url}/api/auth/login\`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: initCreds.username, password: initCreds.password }),
-      });
-      assert.equal(loginRes.status, 200);
-      const setCookie = loginRes.headers.get('set-cookie') ?? '';
-      assert.ok(setCookie.includes('qqbot_session=') && /HttpOnly/i.test(setCookie));
-      const authed = await fetch(\`\${authServer.url}/api/overview\`, {
-        headers: { Cookie: setCookie.split(';')[0] },
-      });
-      assert.equal(authed.status, 200);
-    } finally {
-      await authServer.close();
-      await authRuntime.stop();
-      fs.rmSync(authDir, { recursive: true, force: true });
-    }
-  });
-
-  await started.close();
-  await runtime.stop();
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-
-  console.log(\`\\nE2E Summary: \${passed} passed, \${failed} failed\\n\`);
-  if (failed > 0) {
-    process.exit(1);
-  }
-}
-
-main().catch((err) => {
-  console.error('[e2e] fatal:', err);
-  process.exit(1);
-});
-`,
-    'utf8',
-  );
-
-  fs.writeFileSync(
-    path.join(destDir, 'packages/starter/web/modules/registry.tsx'),
-    `import React from 'react';
-
-export interface RegisteredModulePage {
-  id: string;
-  path: string;
-  label: string;
-  icon: React.ReactNode;
-  component: React.FC;
-}
-
-// 在这里注册业务模块的侧边栏导航与管理端页面组件
-export const REGISTERED_MODULE_PAGES: RegisteredModulePage[] = [];
-`,
-    'utf8',
-  );
-
-  fs.writeFileSync(
-    path.join(destDir, 'packages/starter/Dockerfile'),
-    `# CloudBase CloudRun production image for QQBot Starter
-FROM node:22-slim AS builder
-WORKDIR /app
-
-COPY package.json tsconfig.base.json ./
-COPY packages/sdk/package.json ./packages/sdk/
-COPY packages/starter/package.json ./packages/starter/
-COPY modules ./modules
-RUN npm install
-
-COPY packages ./packages
-RUN npm run build
-
-FROM node:22-slim AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=8080
-ENV HOST=0.0.0.0
-ENV BOT_TRANSPORT=webhook
-ENV PUBLIC_ADMIN_UI=false
-
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
-
-COPY --from=builder /app /app
-EXPOSE 8080
-CMD ["node", "packages/starter/dist/server/main.js"]
-`,
-    'utf8',
-  );
 
   fs.mkdirSync(path.join(destDir, 'modules'), { recursive: true });
   fs.writeFileSync(path.join(destDir, 'modules/.gitkeep'), '', 'utf8');

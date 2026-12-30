@@ -8,6 +8,8 @@ import {
   AppStatusBadge,
   TopBar,
 } from '../components/index';
+import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
+import { REGISTERED_ANALYTICS_WIDGETS } from '../modules/registry';
 
 interface AnalyticsData {
   days: number;
@@ -373,6 +375,15 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           )}
         </AppCard>
+
+        {REGISTERED_ANALYTICS_WIDGETS.map((w) => {
+          const WidgetComp = w.component;
+          return (
+            <PluginErrorBoundary key={`${w.pluginId}:${w.widgetId}`} pluginId={w.pluginId}>
+              <WidgetComp />
+            </PluginErrorBoundary>
+          );
+        })}
       </div>
     </>
   );

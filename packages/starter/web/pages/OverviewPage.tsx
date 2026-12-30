@@ -16,6 +16,8 @@ import {
   AppSwitch,
   TopBar,
 } from '../components/index';
+import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
+import { REGISTERED_OVERVIEW_WIDGETS } from '../modules/registry';
 
 interface OverviewData {
   status: {
@@ -161,7 +163,7 @@ export const OverviewPage: React.FC<{
             title="已挂载模块"
             actions={
               <AppButton variant="ghost" size="small" onClick={() => onNavigate('/modules')}>
-                模块中心
+                插件中心
                 <ArrowUpRight size={13} />
               </AppButton>
             }
@@ -244,6 +246,15 @@ export const OverviewPage: React.FC<{
             </div>
           )}
         </AppCard>
+
+        {REGISTERED_OVERVIEW_WIDGETS.map((w) => {
+          const WidgetComp = w.component;
+          return (
+            <PluginErrorBoundary key={`${w.pluginId}:${w.widgetId}`} pluginId={w.pluginId}>
+              <WidgetComp onNavigate={onNavigate} />
+            </PluginErrorBoundary>
+          );
+        })}
       </div>
     </>
   );

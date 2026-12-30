@@ -2,20 +2,16 @@
 
 任何 AI Agent（Codex / DeepSeek Harness / Antigravity / Claude Code / Cursor / WorkBuddy）在修改本项目前请遵守以下约定（运行环境要求 **Node.js >= 22.5.0**）：
 
-## 1. 模块隔离与 5 步静态接线清单
+## 1. 插件自动发现与目录规范（零手动接线）
 
-- 所有新增业务功能放在 `modules/<module-id>/` 下，包含：
-  - `src/index.ts`（实现 `BotModule` 接口：事件、路由、定时、E2E 用例）
-  - `src/e2e.ts`（脱离 QQ 平台的无头端到端回归测试）
-  - `src/ui/`（真实 React 管理端页面，挂载到 Starter 侧边栏）
-- Starter 当前为**显式静态注册**，新增模块必须同步更新以下 5 处：
-  1. `modules/<id>/`（含 `package.json`、`tsconfig.json`、`module.json`、`src/index.ts`、`src/e2e.ts`、`src/ui/<Page>.tsx`）
-  2. `packages/starter/server/main.ts`（导入并传给 `BotRuntime.modules`）
-  3. `packages/starter/server/cli-e2e.ts`（接入 E2E 套件）
-  4. `packages/starter/web/modules/registry.tsx`（注册侧边栏导航与管理页组件）
-  5. 根 `package.json` `build` 脚本与 `packages/starter/Dockerfile`（构建与上云打包）
-- 数据持久化统一走 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`（使用模块 `id` 作命名空间，避免表冲突）。
-- 媒体文件（如海报 PNG）统一走 `ctx.media.save(...)`；密钥统一走 `ctx.secrets`，**严禁把 AppSecret 或 LLM API Key 写进代码、日志或接口响应明文**，`packages/starter/local/` 严禁提交 Git。
+- 新增业务/扩展插件统一放在 `modules/<id>/`（自有源码）或 `local/plugins/<id>/`（托管安装，**绝不提交 Git 或打进 Docker 镜像**），根目录提供 `qqbot-plugin.json`（兼容旧版 `module.json`）：
+  - `src/index.ts`（实现 `QQBotPlugin`/`BotModule`，导出 `default`）
+  - `src/e2e.ts`（无头端到端回归测试）
+  - `src/ui/entry.tsx`（导出 `navPages` / `widgets` / `messageRenderers` / `settingsTabs`）
+- **无需手动修改** `main.ts`、`cli-e2e.ts`、`registry.tsx`、`package.json` 或 `Dockerfile`：后端通过 `plugin-loader.ts` 动态发现加载，前端通过 Vite 虚拟模块 `virtual:qqbot-plugins` 自动挂载，构建通过 `packages/starter/scripts/build-plugins.mjs` 自动编译。
+- 可直接运行 `npm run plugin:scaffold <id>` 生成骨架，或通过 `npm run plugin:search / add / eject` 搜索安装与二次改造（详见 `skills/qqbot-dev/references/plugin-ecosystem.md`）。
+- 密钥严格隔离：插件仅可读写在 `qqbot-plugin.json` `secrets` 白名单中声明的自有键；内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret`、`admin_session_secret`、`admin_password_hash`、`admin_access_token`。
+- 数据持久化统一走 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`（使用模块 `id` 作命名空间）；媒体文件统一走 `ctx.media.save(...)`。
 - **指令型机器人交互小 Tips**：单聊（`C2C_MESSAGE_CREATE`）与群聊 `@机器人`（`GROUP_AT_MESSAGE_CREATE`）收到非预期或无法识别的输入（含 `hi`/寒暄/格式错误）时，不要静默忽略也不要强行误解析，统一回复简短帮助指引与 2–3 个示例指令；群聊非 `@` 全量旁听（`GROUP_MESSAGE_CREATE`）未命中触发词时保持安静，避免刷屏。
 
 ## 2. WebUI 视觉与组件规范

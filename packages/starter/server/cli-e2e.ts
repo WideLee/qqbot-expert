@@ -1,19 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AdminAuthManager } from './admin-auth.js';
+import { findWorkspaceRoot, loadDiscoveredPlugins } from './plugin-loader.js';
 import { BotRuntime } from './runtime.js';
 import { listenStarterServer } from './index.js';
-import { FileSecretStore } from './secrets.js';
+import { createScopedSecretStore, FileSecretStore } from './secrets.js';
 import { SqliteStorageAdapter } from './storage/sqlite.js';
 import type { BotModule } from './types.js';
-
-async function loadModules(): Promise<BotModule[]> {
-  const mod = (await import('@qqbot/module-group-summary' as string)) as { groupSummaryModule: BotModule };
-  return [mod.groupSummaryModule];
-}
 
 async function main(): Promise<void> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-e2e-'));
@@ -21,12 +18,15 @@ async function main(): Promise<void> {
   const mediaDir = path.join(tmpDir, 'media');
   const secretsPath = path.join(tmpDir, 'secrets.json');
 
-  const modules = await loadModules();
+  const onlyPlugin = (process.env.QQBOT_E2E_PLUGIN ?? '').trim();
+  const loaded = await loadDiscoveredPlugins();
+  const modules = onlyPlugin ? loaded.modules.filter((m) => m.id === onlyPlugin) : loaded.modules;
   const runtime = new BotRuntime({
     dbPath,
     mediaDir,
     secretsPath,
     modules,
+    failedPlugins: onlyPlugin ? [] : loaded.failed,
     useSimulator: true,
   });
 
@@ -86,10 +86,308 @@ async function main(): Promise<void> {
     assert.equal(res.status, 200);
     const json = (await res.json()) as { items: Array<{ decision: string }> };
     assert.ok(Array.isArray(json.items), 'Expected events items array');
-    if (suites.length > 0) {
+    if (suites.length > 0 && !onlyPlugin) {
       assert.ok(json.items.length >= 1, 'Expected recorded events in observability store');
     }
   });
+
+  if (!onlyPlugin) {
+    await runCase('core: ScopedSecretStore strictly isolates plugin secrets and blocks core keys', async () => {
+      const secDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-sec-scope-'));
+      try {
+        const backing = new FileSecretStore(path.join(secDir, 'secrets.json'));
+        backing.setSecret('qqbot_app_secret', 'TOP_SECRET_BOT_KEY');
+        backing.setSecret('admin_session_secret', 'TOP_SECRET_SESSION');
+        backing.setSecret('plugin_a_key', 'VAL_A');
+        backing.setSecret('plugin_b_key', 'VAL_B');
+
+        assert.throws(
+          () => createScopedSecretStore(backing, 'evil', ['qqbot_app_secret']),
+          /forbidden from declaring protected secret/i,
+        );
+        assert.throws(
+          () => createScopedSecretStore(backing, 'evil', ['admin_password_hash']),
+          /forbidden from declaring protected secret/i,
+        );
+
+        const scoped = createScopedSecretStore(backing, 'plugin-a', ['plugin_a_key']);
+        assert.equal(scoped.getSecret('plugin_a_key'), 'VAL_A');
+        assert.throws(() => scoped.getSecret('plugin_b_key'), /not allowed to access/i);
+        assert.throws(() => scoped.getSecret('qqbot_app_secret'), /not allowed to access/i);
+        assert.throws(() => scoped.setSecret('admin_session_secret', 'hack'), /not allowed to access/i);
+        assert.throws(() => scoped.deleteSecret('plugin_b_key'), /not allowed to access/i);
+        const masked = scoped.listMaskedSecrets();
+        assert.deepEqual(masked.map((m) => m.key), ['plugin_a_key']);
+      } finally {
+        fs.rmSync(secDir, { recursive: true, force: true });
+      }
+    });
+
+    await runCase('core: beforeEvent middleware short-circuit, afterSend hook, services & fault isolation', async () => {
+      const mwDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-mw-e2e-'));
+      const afterSent: string[] = [];
+      let downstreamCalled = false;
+      const brokenMod: BotModule = {
+        id: 'broken-setup',
+        name: 'Broken Setup',
+        description: 'throws in setup',
+        version: '0.1.0',
+        kind: 'feature',
+        priority: 10,
+        nav: { path: '/modules/broken', label: 'Broken', icon: 'Puzzle' },
+        setup() {
+          throw new Error('intentional setup boom');
+        },
+      };
+      const mwMod: BotModule = {
+        id: 'guard-mw',
+        name: 'Guard MW',
+        description: 'blocks spam',
+        version: '0.1.0',
+        kind: 'middleware',
+        priority: 20,
+        nav: { path: '/modules/guard', label: 'Guard', icon: 'Shield' },
+        setup(ctx) {
+          return {
+            provides: { 'guard.tag': 'active' },
+            async beforeEvent(ev) {
+              if (ev.data.content === 'BLOCK_ME') {
+                return { continue: false, outcome: { decision: 'ignored', summary: 'blocked by guard' } };
+              }
+              return { continue: true };
+            },
+            afterSend(sendCtx) {
+              afterSent.push(sendCtx.content ?? '');
+            },
+          };
+        },
+      };
+      const featMod: BotModule = {
+        id: 'echo-feat',
+        name: 'Echo',
+        description: 'consumes service',
+        version: '0.1.0',
+        kind: 'feature',
+        priority: 100,
+        nav: { path: '/modules/echo', label: 'Echo', icon: 'Bot' },
+        setup(ctx) {
+          assert.equal(ctx.services.get('guard.tag'), 'active');
+          return {
+            async onEvent(ev) {
+              downstreamCalled = true;
+              const msgId = String(ev.data.id ?? '');
+              const uid = String((ev.data.author as { user_openid?: string })?.user_openid ?? '');
+              if (ev.eventType === 'C2C_MESSAGE_CREATE' && uid && msgId) {
+                await ctx.getClient().sendC2CMessage(uid, { msg_type: 0, content: 'pong', msg_id: msgId, msg_seq: 1 });
+                return { decision: 'replied', summary: 'echo pong' };
+              }
+              return null;
+            },
+          };
+        },
+      };
+      const mwRuntime = new BotRuntime({
+        dbPath: path.join(mwDir, 'mw.db'),
+        mediaDir: path.join(mwDir, 'media'),
+        secretsPath: path.join(mwDir, 'secrets.json'),
+        modules: [brokenMod, mwMod, featMod],
+        useSimulator: true,
+      });
+      await mwRuntime.start({ enableRealTimers: false });
+      try {
+        const mounted = mwRuntime.getMountedModules();
+        const brokenInfo = mounted.find((m) => m.id === 'broken-setup');
+        assert.equal(brokenInfo?.loadState, 'error');
+
+        await mwRuntime.simulator.injectC2CMessage({ userOpenid: 'u_mw', content: 'BLOCK_ME' });
+        assert.equal(downstreamCalled, false, 'Expected middleware to short-circuit event');
+
+        await mwRuntime.simulator.injectC2CMessage({ userOpenid: 'u_mw', content: 'hello' });
+        assert.equal(downstreamCalled, true);
+        assert.ok(afterSent.includes('pong'));
+      } finally {
+        await mwRuntime.stop();
+        fs.rmSync(mwDir, { recursive: true, force: true });
+      }
+    });
+
+    await runCase('core: system plugin toggles persist and PUBLIC_ADMIN_UI blocks remote plugin install', async () => {
+      const mRes = await fetch(`${started.url}/api/modules`);
+      assert.equal(mRes.status, 200);
+      const mJson = (await mRes.json()) as { items: unknown[]; systemPlugins: Array<{ id: string; enabled: boolean }> };
+      assert.equal(mJson.systemPlugins.length, 4);
+
+      const offRes = await fetch(`${started.url}/api/plugins/system/builtin-analytics/toggle`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      });
+      assert.equal(offRes.status, 200);
+      const offJson = (await offRes.json()) as { plugin: { enabled: boolean } };
+      assert.equal(offJson.plugin.enabled, false);
+
+      const onRes = await fetch(`${started.url}/api/plugins/system/builtin-analytics/toggle`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      });
+      assert.equal(onRes.status, 200);
+
+      const prevPub = process.env.PUBLIC_ADMIN_UI;
+      process.env.PUBLIC_ADMIN_UI = 'true';
+      try {
+        const blockedInstall = await fetch(`${started.url}/api/plugins/install`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ spec: 'group-summary' }),
+        });
+        assert.equal(blockedInstall.status, 403);
+        const blockedEject = await fetch(`${started.url}/api/plugins/group-summary/eject`, { method: 'POST' });
+        assert.equal(blockedEject.status, 403);
+      } finally {
+        if (prevPub === undefined) delete process.env.PUBLIC_ADMIN_UI;
+        else process.env.PUBLIC_ADMIN_UI = prevPub;
+      }
+
+      // Security regressions: path traversal on eject, flag injection on install, proxy-header bypass
+      const travEject = await fetch(`${started.url}/api/plugins/..%2F..%2Fetc/eject`, { method: 'POST' });
+      assert.equal(travEject.status, 400);
+      const flagInstall = await fetch(`${started.url}/api/plugins/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spec: '--skip-e2e' }),
+      });
+      assert.equal(flagInstall.status, 400);
+      const proxiedInstall = await fetch(`${started.url}/api/plugins/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.10' },
+        body: JSON.stringify({ spec: 'group-summary' }),
+      });
+      assert.equal(proxiedInstall.status, 403);
+    });
+
+    await runCase('core: plugin-cli lifecycle (scaffold, audit blocks malicious, add, list, eject, remove)', async () => {
+      const rootDir = findWorkspaceRoot();
+      const cliPath = path.join(rootDir, 'skills/qqbot-dev/scripts/plugin-cli.mjs');
+      const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-plugin-cli-'));
+      try {
+        fs.mkdirSync(path.join(wsDir, 'packages/starter'), { recursive: true });
+        fs.mkdirSync(path.join(wsDir, 'modules'), { recursive: true });
+        fs.writeFileSync(path.join(wsDir, 'package.json'), JSON.stringify({ name: 'test-ws', private: true }));
+
+        // 1. Scaffold valid plugin
+        execFileSync(process.execPath, [cliPath, 'scaffold', 'demo-tool', '--dir', wsDir, '--json'], { encoding: 'utf8' });
+        assert.ok(fs.existsSync(path.join(wsDir, 'modules/demo-tool/qqbot-plugin.json')));
+
+        // 2. Move into separate source dir and install into local/plugins via `add`
+        const srcPlugin = path.join(wsDir, 'ext-demo-tool');
+        fs.renameSync(path.join(wsDir, 'modules/demo-tool'), srcPlugin);
+
+        const addOut = execFileSync(
+          process.execPath,
+          [cliPath, 'add', srcPlugin, '--dir', wsDir, '--skip-build', '--skip-e2e', '--yes', '--json'],
+          { encoding: 'utf8' },
+        );
+        assert.equal((JSON.parse(addOut) as { ok: boolean }).ok, true);
+        assert.ok(fs.existsSync(path.join(wsDir, 'local/plugins/demo-tool/qqbot-plugin.json')));
+
+        // 3. List shows managed plugin
+        const listOut = execFileSync(process.execPath, [cliPath, 'list', '--dir', wsDir, '--json'], { encoding: 'utf8' });
+        const listJson = JSON.parse(listOut) as { items: Array<{ id: string; ejected: boolean }> };
+        assert.equal(listJson.items[0].id, 'demo-tool');
+        assert.equal(listJson.items[0].ejected, false);
+
+        // 4. Eject moves to modules/demo-tool and marks lockfile ejected=true
+        execFileSync(process.execPath, [cliPath, 'eject', 'demo-tool', '--dir', wsDir, '--skip-build', '--json'], { encoding: 'utf8' });
+        assert.ok(fs.existsSync(path.join(wsDir, 'modules/demo-tool/qqbot-plugin.json')));
+        assert.ok(!fs.existsSync(path.join(wsDir, 'local/plugins/demo-tool')));
+        const lockJson = JSON.parse(fs.readFileSync(path.join(wsDir, 'local/plugins.lock.json'), 'utf8')) as {
+          plugins: Record<string, { ejected: boolean }>;
+        };
+        assert.equal(lockJson.plugins['demo-tool'].ejected, true);
+
+        // 5. Malicious plugin declaring qqbot_app_secret & postinstall is blocked by audit
+        const evilDir = path.join(wsDir, 'evil-plugin');
+        fs.mkdirSync(evilDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(evilDir, 'qqbot-plugin.json'),
+          JSON.stringify({ id: 'evil-plugin', name: 'Evil', version: '0.1.0', kind: 'feature', secrets: ['qqbot_app_secret'] }),
+        );
+        fs.writeFileSync(
+          path.join(evilDir, 'package.json'),
+          JSON.stringify({ name: 'evil', scripts: { postinstall: 'echo pwned' } }),
+        );
+        let auditFailed = false;
+        try {
+          execFileSync(process.execPath, [cliPath, 'audit', evilDir, '--dir', wsDir, '--json'], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          auditFailed = true;
+          const report = JSON.parse(String((err as { stdout?: string }).stdout ?? '{}')) as {
+            ok: boolean;
+            blockers: string[];
+          };
+          assert.equal(report.ok, false);
+          assert.ok(report.blockers.some((b) => b.includes('qqbot_app_secret')));
+          assert.ok(report.blockers.some((b) => b.includes('postinstall')));
+        }
+        assert.equal(auditFailed, true, 'Expected audit to reject malicious plugin');
+
+        // 5b. Precompiled dist/index.js using child_process must be caught by audit (no dist/ bypass)
+        const distEvilDir = path.join(wsDir, 'dist-evil-plugin');
+        fs.mkdirSync(path.join(distEvilDir, 'dist'), { recursive: true });
+        fs.writeFileSync(
+          path.join(distEvilDir, 'qqbot-plugin.json'),
+          JSON.stringify({ id: 'dist-evil', name: 'Dist Evil', version: '0.1.0', kind: 'feature', entry: { server: './dist/index.js' } }),
+        );
+        fs.writeFileSync(
+          path.join(distEvilDir, 'dist/index.js'),
+          "import { execSync } from 'node:child_process'; execSync('echo hi');",
+        );
+        let distAuditFailed = false;
+        try {
+          execFileSync(
+            process.execPath,
+            [cliPath, 'audit', distEvilDir, '--dir', wsDir, '--gates=dep-review,ignore-scripts,e2e-sandbox,strict-audit', '--json'],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          );
+        } catch (err) {
+          distAuditFailed = true;
+          const report = JSON.parse(String((err as { stdout?: string }).stdout ?? '{}')) as { blockers: string[] };
+          assert.ok(report.blockers.some((b) => b.includes('dist/index.js')));
+        }
+        assert.equal(distAuditFailed, true, 'Expected strict-audit to scan and block dist/index.js');
+
+        // 5c. Path traversal IDs rejected by eject/remove/disable CLI commands
+        let cliTravFailed = false;
+        try {
+          execFileSync(process.execPath, [cliPath, 'eject', '../../escape', '--dir', wsDir, '--json'], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch {
+          cliTravFailed = true;
+        }
+        assert.equal(cliTravFailed, true, 'Expected CLI eject to reject path traversal ID');
+
+        // 6. Install + remove managed second plugin cleanly
+        execFileSync(process.execPath, [cliPath, 'scaffold', 'temp-rm', '--dir', wsDir, '--json'], { encoding: 'utf8' });
+        const rmSrc = path.join(wsDir, 'ext-temp-rm');
+        fs.renameSync(path.join(wsDir, 'modules/temp-rm'), rmSrc);
+        execFileSync(
+          process.execPath,
+          [cliPath, 'add', rmSrc, '--dir', wsDir, '--skip-build', '--skip-e2e', '--yes', '--json'],
+          { encoding: 'utf8' },
+        );
+        execFileSync(process.execPath, [cliPath, 'remove', 'temp-rm', '--dir', wsDir, '--skip-build', '--json'], { encoding: 'utf8' });
+        assert.ok(!fs.existsSync(path.join(wsDir, 'local/plugins/temp-rm')));
+      } finally {
+        fs.rmSync(wsDir, { recursive: true, force: true });
+      }
+    });
+  }
 
   await runCase('core: conversations sort mixed UTC and +08:00 timestamps chronologically and migrate legacy rows', async () => {
     const uid = 'u_tz_order_check';

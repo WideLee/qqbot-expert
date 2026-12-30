@@ -682,7 +682,16 @@ export const groupSummaryModule: BotModule = {
         },
       ],
 
+      getStatusSummary() {
+        const secret = ctx.secrets.getSecret(SECRET_KEY_LLM);
+        return {
+          llmConfigured: Boolean(secret),
+        };
+      },
+
       e2eSuite: createGroupSummaryE2ESuite(),
     };
   },
 };
+
+export default groupSummaryModule;

@@ -12,11 +12,14 @@ import {
 import { MockLlmProvider, OpenAiCompatibleLlmProvider } from './llm.js';
 import { ObservabilityService } from './observability.js';
 import { createResvgPosterRenderer } from './poster.js';
-import { FileSecretStore } from './secrets.js';
+import { createScopedSecretStore, FileSecretStore } from './secrets.js';
 import { LocalMediaStore } from './storage/media.js';
 import { normalizeIsoTimestamp, SqliteStorageAdapter } from './storage/sqlite.js';
 import type {
+  AfterSendContext,
   BotModule,
+  BuiltinSystemPluginId,
+  FailedPluginInfo,
   IncomingBotEvent,
   LlmProvider,
   MediaStore,
@@ -24,13 +27,65 @@ import type {
   ModuleRoute,
   ModuleSchedule,
   MountedModuleInfo,
+  PluginServiceRegistry,
   PosterRenderer,
   RuntimeConfig,
   RuntimeStatus,
   ScheduleInfo,
   SecretStore,
   StorageAdapter,
+  SystemPluginInfo,
 } from './types.js';
+
+const BUILTIN_SYSTEM_PLUGINS: Array<Omit<SystemPluginInfo, 'enabled'>> = [
+  {
+    id: 'builtin-analytics',
+    name: '数据统计',
+    description: '消息趋势、用户增长、回复质量与费用统计分析页面。',
+    path: '/analytics',
+    icon: 'BarChart3',
+  },
+  {
+    id: 'builtin-conversations',
+    name: '会话管理',
+    description: '单聊/群聊对话记录、成员列表与资料异步同步页面。',
+    path: '/conversations',
+    icon: 'MessageSquare',
+  },
+  {
+    id: 'builtin-events',
+    name: '事件与追踪',
+    description: '实时平台事件流、处理决策链、错误诊断与 trace_id 追踪。',
+    path: '/events',
+    icon: 'Activity',
+  },
+  {
+    id: 'builtin-schedules',
+    name: '定时任务',
+    description: '各业务模块注册的定时任务总览与手动触发入口。',
+    path: '/schedules',
+    icon: 'CalendarClock',
+  },
+];
+
+function createServiceRegistry(): PluginServiceRegistry {
+  const services = new Map<string, unknown>();
+  return {
+    register(name: string, service: unknown): void {
+      if (!name.trim()) return;
+      services.set(name.trim(), service);
+    },
+    get<T = unknown>(name: string): T | undefined {
+      return services.get(name.trim()) as T | undefined;
+    },
+    has(name: string): boolean {
+      return services.has(name.trim());
+    },
+    list(): string[] {
+      return Array.from(services.keys()).sort();
+    },
+  };
+}
 
 export interface BotRuntimeOptions {
   storage?: StorageAdapter;
@@ -43,6 +98,7 @@ export interface BotRuntimeOptions {
   poster?: PosterRenderer;
   config?: Partial<RuntimeConfig>;
   modules?: BotModule[];
+  failedPlugins?: FailedPluginInfo[];
   useSimulator?: boolean;
 }
 
@@ -68,7 +124,10 @@ export class BotRuntime {
   private client: QQBotClient;
   private transport: QQBotTransport;
   private modules: BotModule[] = [];
+  private failedPlugins: FailedPluginInfo[] = [];
   private registrations = new Map<string, ModuleRegistrationResult>();
+  private runtimeLoadErrors = new Map<string, string>();
+  private readonly serviceRegistry = createServiceRegistry();
   private scheduleTimers: NodeJS.Timeout[] = [];
   private scheduleLastRun = new Map<string, string>();
   private mediaFileInfoUrlMap = new Map<string, string>();
@@ -119,7 +178,12 @@ export class BotRuntime {
     this.transport = transport;
 
     if (options.modules) {
-      this.modules = [...options.modules];
+      this.modules = [...options.modules].sort(
+        (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.id.localeCompare(b.id),
+      );
+    }
+    if (options.failedPlugins) {
+      this.failedPlugins = [...options.failedPlugins];
     }
   }
 
@@ -152,19 +216,79 @@ export class BotRuntime {
   }
 
   public getMountedModules(): MountedModuleInfo[] {
-    return this.modules.map((m) => {
+    const loaded: MountedModuleInfo[] = this.modules.map((m) => {
       const reg = this.registrations.get(m.id);
+      const loadError = this.runtimeLoadErrors.get(m.id);
       return {
         id: m.id,
         name: m.name,
         description: m.description,
         version: m.version,
-        enabled: this.isModuleEnabled(m.id),
+        kind: m.kind ?? m.manifest?.kind ?? 'feature',
+        source: m.source ?? 'local',
+        loadState: loadError ? 'error' : 'loaded',
+        loadError,
+        ejected: Boolean(m.ejected),
+        enabled: loadError ? false : this.isModuleEnabled(m.id),
         scheduleCount: reg?.schedules?.length ?? 0,
         routeCount: reg?.routes?.length ?? 0,
+        capabilities: m.manifest?.capabilities
+          ? {
+              required: m.manifest.capabilities.required ?? [],
+              optional: m.manifest.capabilities.optional ?? [],
+            }
+          : undefined,
+        permissions: m.manifest?.permissions,
+        secrets: m.manifest?.secrets,
         nav: m.nav,
       };
     });
+
+    const failed: MountedModuleInfo[] = this.failedPlugins.map((f) => ({
+      id: f.id,
+      name: f.name,
+      description: f.description || '插件加载失败',
+      version: f.version,
+      kind: f.kind,
+      source: f.source,
+      loadState: 'error',
+      loadError: f.error,
+      enabled: false,
+      scheduleCount: 0,
+      routeCount: 0,
+      nav: { path: `/modules/${f.id}`, label: f.name, icon: 'Puzzle' },
+    }));
+
+    return [...loaded, ...failed];
+  }
+
+  public listSystemPlugins(): SystemPluginInfo[] {
+    const saved =
+      this.storage.getModuleKv<Partial<Record<BuiltinSystemPluginId, boolean>>>(
+        'core',
+        'system_plugin_states',
+      ) ?? {};
+    return BUILTIN_SYSTEM_PLUGINS.map((meta) => ({
+      ...meta,
+      enabled: saved[meta.id] === undefined ? true : Boolean(saved[meta.id]),
+    }));
+  }
+
+  public setSystemPluginEnabled(id: string, enabled: boolean): SystemPluginInfo | null {
+    const target = BUILTIN_SYSTEM_PLUGINS.find((p) => p.id === id);
+    if (!target) return null;
+    const saved =
+      this.storage.getModuleKv<Record<string, boolean>>('core', 'system_plugin_states') ?? {};
+    saved[id] = Boolean(enabled);
+    this.storage.setModuleKv('core', 'system_plugin_states', saved);
+    return {
+      ...target,
+      enabled: Boolean(enabled),
+    };
+  }
+
+  public getServiceRegistry(): PluginServiceRegistry {
+    return this.serviceRegistry;
   }
 
   public listAllSchedules(): ScheduleInfo[] {
@@ -188,6 +312,7 @@ export class BotRuntime {
   }
 
   public getModuleRoutes(moduleId: string): ModuleRoute[] {
+    if (!this.isModuleEnabled(moduleId) || this.runtimeLoadErrors.has(moduleId)) return [];
     return this.registrations.get(moduleId)?.routes ?? [];
   }
 
@@ -204,6 +329,9 @@ export class BotRuntime {
   }
 
   public async triggerSchedule(moduleId: string, scheduleId: string): Promise<void> {
+    if (!this.isModuleEnabled(moduleId) || this.runtimeLoadErrors.has(moduleId)) {
+      throw new Error(`Module ${moduleId} is disabled or failed to load`);
+    }
     const schedules = this.getModuleSchedules(moduleId);
     const target = schedules.find((s) => s.id === scheduleId);
     if (!target) {
@@ -220,6 +348,20 @@ export class BotRuntime {
       this.secrets.getSecret('qqbot_app_secret') ??
       process.env.QQBOT_SECRET_QQBOT_APP_SECRET ??
       process.env.QQBOT_APP_SECRET;
+    let anyPluginLlmConfigured = false;
+    for (const [moduleId, reg] of this.registrations.entries()) {
+      if (!reg.getStatusSummary || !this.isModuleEnabled(moduleId)) continue;
+      try {
+        const res = reg.getStatusSummary();
+        if (res && typeof res === 'object' && !('then' in res)) {
+          if ((res as Record<string, unknown>).llmConfigured === true) {
+            anyPluginLlmConfigured = true;
+          }
+        }
+      } catch {
+        // isolate faulty plugin status hook
+      }
+    }
     return {
       mode: this.config.transportMode,
       connected: this.transport.isConnected(),
@@ -227,8 +369,7 @@ export class BotRuntime {
       appSecretConfigured: Boolean(secret),
       storageDriver: this.storage.driver,
       mediaDriver: this.media.driver,
-      llmMode:
-        this.llm.isMock || !this.secrets.getSecret('group_summary_llm_api_key') ? 'mock' : 'live',
+      llmMode: !this.llm.isMock && anyPluginLlmConfigured ? 'live' : 'mock',
       activeGroups: groups.length,
       totalEvents: counts.total,
       startedAt: new Date(this.startedAtMs).toISOString(),
@@ -382,6 +523,8 @@ export class BotRuntime {
     }) => {
       const mediaUrl = rec.mediaFileInfo ? this.mediaFileInfoUrlMap.get(rec.mediaFileInfo) : undefined;
       const textContent = rec.content ?? rec.markdown ?? (rec.msgType === 7 ? '（发送了图片/海报）' : '（富媒体消息）');
+      const createdAt = normalizeIsoTimestamp(rec.timestamp);
+      const moduleId = this.activeModuleContextId ?? undefined;
       this.storage.insertMessage({
         id: rec.msgId || `out_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         sceneType: rec.sceneType,
@@ -395,9 +538,48 @@ export class BotRuntime {
         content: textContent,
         mediaUrl,
         buttons: rec.buttons,
-        moduleId: this.activeModuleContextId ?? undefined,
-        createdAt: normalizeIsoTimestamp(rec.timestamp),
+        moduleId,
+        createdAt,
       });
+
+      const afterCtx: AfterSendContext = {
+        sceneType: rec.sceneType,
+        sceneId: rec.sceneId,
+        msgType: rec.msgType,
+        content: textContent,
+        outboundMsgId: rec.msgId,
+        moduleId,
+        createdAt,
+      };
+      for (const [mId, reg] of this.registrations.entries()) {
+        if (!reg.afterSend || !this.isModuleEnabled(mId)) continue;
+        try {
+          const maybePromise = reg.afterSend(afterCtx);
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            void maybePromise.catch((err) => {
+              this.observability.record({
+                category: 'business',
+                eventType: 'plugin.error',
+                sceneType: 'system',
+                matchedModule: mId,
+                summary: `插件 ${mId} afterSend 异常`,
+                decision: 'failed',
+                diagnosis: err instanceof Error ? err.message : String(err),
+              });
+            });
+          }
+        } catch (err) {
+          this.observability.record({
+            category: 'business',
+            eventType: 'plugin.error',
+            sceneType: 'system',
+            matchedModule: mId,
+            summary: `插件 ${mId} afterSend 异常`,
+            decision: 'failed',
+            diagnosis: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
     };
 
     if (this.config.transportMode === 'mock') {
@@ -723,12 +905,68 @@ export class BotRuntime {
       }
     }
 
+    let currentEvent: IncomingBotEvent = incoming;
     let handled = false;
-    for (const [moduleId, reg] of this.registrations.entries()) {
-      if (!reg.onEvent || !this.isModuleEnabled(moduleId)) continue;
+
+    // 1. Run beforeEvent middleware hooks in ascending priority order
+    for (const mod of this.modules) {
+      const moduleId = mod.id;
+      const reg = this.registrations.get(moduleId);
+      if (!reg?.beforeEvent || !this.isModuleEnabled(moduleId)) continue;
       this.activeModuleContextId = moduleId;
       try {
-        const outcome = await reg.onEvent(incoming);
+        const res = await reg.beforeEvent(currentEvent);
+        if (res?.event) {
+          currentEvent = res.event;
+        }
+        if (res && res.continue === false) {
+          handled = true;
+          this.observability.record({
+            category: 'platform',
+            eventType,
+            sceneType,
+            sceneId,
+            actorName,
+            summary: res.outcome?.summary ?? `${defaultSummary}（被插件 ${moduleId} 拦截）`,
+            matchedModule: moduleId,
+            decision: res.outcome?.decision ?? 'ignored',
+            outboundMsgId: res.outcome?.outboundMsgId,
+            errCode: res.outcome?.errCode ?? null,
+            traceId: res.outcome?.traceId,
+            latencyMs: Date.now() - start,
+            diagnosis: res.outcome?.diagnosis,
+            payload: data,
+          });
+          return;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.observability.record({
+          category: 'business',
+          eventType: 'plugin.error',
+          sceneType,
+          sceneId,
+          actorName,
+          summary: `中间件 ${moduleId} 执行异常：${msg}`,
+          matchedModule: moduleId,
+          decision: 'failed',
+          latencyMs: Date.now() - start,
+          diagnosis: `插件 ${moduleId} beforeEvent 异常（已隔离跳过）：${msg}`,
+          payload: data,
+        });
+      } finally {
+        this.activeModuleContextId = null;
+      }
+    }
+
+    // 2. Dispatch to plugin onEvent handlers in ascending priority order
+    for (const mod of this.modules) {
+      const moduleId = mod.id;
+      const reg = this.registrations.get(moduleId);
+      if (!reg?.onEvent || !this.isModuleEnabled(moduleId)) continue;
+      this.activeModuleContextId = moduleId;
+      try {
+        const outcome = await reg.onEvent(currentEvent);
         if (outcome) {
           handled = true;
           this.observability.record({
@@ -789,41 +1027,75 @@ export class BotRuntime {
     this.started = true;
 
     for (const mod of this.modules) {
-      const reg = await mod.setup({
-        moduleId: mod.id,
-        storage: this.storage,
-        media: this.media,
-        secrets: this.secrets,
-        llm: this.llm,
-        poster: this.poster,
-        getClient: () => this.client,
-        now: () => (this.config.transportMode === 'mock' ? this.simulator.clock.now() : Date.now()),
-        registerMediaUrl: (fileInfo, url) => this.registerMediaFileInfoUrl(fileInfo, url),
-        recordBusinessEvent: (params) =>
-          this.observability.record({
-            ...params,
-            category: 'business',
-            matchedModule: mod.id,
-            decision: params.decision ?? 'recorded',
-          }),
-      });
-      this.registrations.set(mod.id, reg);
-
-      if (options?.enableRealTimers && reg.schedules) {
-        for (const sch of reg.schedules) {
-          if (sch.intervalMs > 0) {
-            const timer = setInterval(() => {
-              if (!this.isModuleEnabled(mod.id)) return;
-              void Promise.resolve(sch.run({ manual: false }))
-                .then(() => {
-                  this.scheduleLastRun.set(`${mod.id}:${sch.id}`, new Date().toISOString());
-                })
-                .catch(() => {});
-            }, sch.intervalMs);
-            timer.unref?.();
-            this.scheduleTimers.push(timer);
+      try {
+        const declaredSecrets = mod.manifest?.secrets ?? [];
+        const scopedSecrets = createScopedSecretStore(this.secrets, mod.id, declaredSecrets);
+        const reg = await mod.setup({
+          moduleId: mod.id,
+          storage: this.storage,
+          media: this.media,
+          secrets: scopedSecrets,
+          services: this.serviceRegistry,
+          llm: this.llm,
+          poster: this.poster,
+          getClient: () => this.client,
+          now: () => (this.config.transportMode === 'mock' ? this.simulator.clock.now() : Date.now()),
+          registerMediaUrl: (fileInfo, url) => this.registerMediaFileInfoUrl(fileInfo, url),
+          recordBusinessEvent: (params) =>
+            this.observability.record({
+              ...params,
+              category: 'business',
+              matchedModule: mod.id,
+              decision: params.decision ?? 'recorded',
+            }),
+        });
+        if (reg.provides) {
+          for (const [svcName, svcImpl] of Object.entries(reg.provides)) {
+            this.serviceRegistry.register(svcName, svcImpl);
           }
         }
+        this.registrations.set(mod.id, reg);
+        this.runtimeLoadErrors.delete(mod.id);
+
+        if (options?.enableRealTimers && reg.schedules) {
+          for (const sch of reg.schedules) {
+            if (sch.intervalMs > 0) {
+              const timer = setInterval(() => {
+                if (!this.isModuleEnabled(mod.id)) return;
+                void Promise.resolve(sch.run({ manual: false }))
+                  .then(() => {
+                    this.scheduleLastRun.set(`${mod.id}:${sch.id}`, new Date().toISOString());
+                  })
+                  .catch((err) => {
+                    this.observability.record({
+                      category: 'business',
+                      eventType: 'plugin.error',
+                      sceneType: 'system',
+                      matchedModule: mod.id,
+                      summary: `定时任务 ${mod.id}:${sch.id} 执行异常`,
+                      decision: 'failed',
+                      diagnosis: err instanceof Error ? err.message : String(err),
+                    });
+                  });
+              }, sch.intervalMs);
+              timer.unref?.();
+              this.scheduleTimers.push(timer);
+            }
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.runtimeLoadErrors.set(mod.id, msg);
+        console.error(`[starter] Plugin "${mod.id}" setup failed (isolated):`, msg);
+        this.observability.record({
+          category: 'business',
+          eventType: 'plugin.error',
+          sceneType: 'system',
+          matchedModule: mod.id,
+          summary: `插件 ${mod.id} 初始化失败（已隔离）`,
+          decision: 'failed',
+          diagnosis: msg,
+        });
       }
     }
 
@@ -875,6 +1147,14 @@ export class BotRuntime {
       clearInterval(timer);
     }
     this.scheduleTimers = [];
+    for (const [mId, reg] of this.registrations.entries()) {
+      if (!reg.dispose) continue;
+      try {
+        await Promise.resolve(reg.dispose());
+      } catch (err) {
+        console.warn(`[starter] Plugin "${mId}" dispose failed:`, (err as Error).message);
+      }
+    }
     await this.transport.stop();
     this.storage.close();
     this.started = false;

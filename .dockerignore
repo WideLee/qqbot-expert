@@ -3,7 +3,10 @@
 node_modules
 **/node_modules
 **/dist
+local
 **/local
+packages/starter/local
+local/plugins
 **/secrets.json
 **/*.db
 **/*.db-shm

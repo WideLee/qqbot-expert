@@ -23,6 +23,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { AppButton, AppCard, AppDrawer, AppInput } from './components/index';
+import { PluginErrorBoundary } from './components/PluginErrorBoundary';
 import { REGISTERED_MODULE_PAGES } from './modules/registry';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ConversationsPage } from './pages/ConversationsPage';
@@ -55,6 +56,8 @@ export const App: React.FC = () => {
     connected: false,
     mode: 'mock',
   });
+  const [disabledSystemPlugins, setDisabledSystemPlugins] = useState<Set<string>>(new Set());
+  const [disabledFeaturePlugins, setDisabledFeaturePlugins] = useState<Set<string>>(new Set());
   const [authChecking, setAuthChecking] = useState(true);
   const [authEnabled, setAuthEnabled] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
@@ -161,6 +164,23 @@ export const App: React.FC = () => {
           connected: Boolean(d.status?.connected),
           mode: d.status?.mode ?? 'mock',
         });
+      })
+      .catch(() => {});
+
+    void fetch('/api/modules')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m: {
+        items?: Array<{ id: string; enabled: boolean; loadState?: string }>;
+        systemPlugins?: Array<{ id: string; enabled: boolean }>;
+      } | null) => {
+        if (m?.systemPlugins) {
+          setDisabledSystemPlugins(new Set(m.systemPlugins.filter((sp) => !sp.enabled).map((sp) => sp.id)));
+        }
+        if (m?.items) {
+          setDisabledFeaturePlugins(
+            new Set(m.items.filter((it) => !it.enabled || it.loadState === 'error').map((it) => it.id)),
+          );
+        }
       })
       .catch(() => {});
   };
@@ -575,15 +595,24 @@ export const App: React.FC = () => {
     );
   }
 
-  const coreNav = [
+  const allCoreNav: Array<{
+    path: string;
+    label: string;
+    icon: React.ReactNode;
+    count?: number;
+    systemPluginId?: string;
+  }> = [
     { path: '/', label: '仪表盘', icon: <LayoutDashboard size={15} /> },
-    { path: '/analytics', label: '数据统计', icon: <BarChart3 size={15} /> },
-    { path: '/conversations', label: '会话管理', icon: <MessageSquare size={15} />, count: counts.conversations },
-    { path: '/events', label: '事件与追踪', icon: <Activity size={15} />, count: counts.events },
-    { path: '/modules', label: '模块中心', icon: <Puzzle size={15} />, count: counts.modules },
-    { path: '/schedules', label: '定时任务', icon: <CalendarClock size={15} /> },
+    { path: '/analytics', label: '数据统计', icon: <BarChart3 size={15} />, systemPluginId: 'builtin-analytics' },
+    { path: '/conversations', label: '会话管理', icon: <MessageSquare size={15} />, count: counts.conversations, systemPluginId: 'builtin-conversations' },
+    { path: '/events', label: '事件与追踪', icon: <Activity size={15} />, count: counts.events, systemPluginId: 'builtin-events' },
+    { path: '/modules', label: '插件中心', icon: <Puzzle size={15} />, count: counts.modules },
+    { path: '/schedules', label: '定时任务', icon: <CalendarClock size={15} />, systemPluginId: 'builtin-schedules' },
     { path: '/settings', label: '系统设置', icon: <Settings size={15} /> },
   ];
+  const coreNav = allCoreNav.filter(
+    (item) => !item.systemPluginId || !disabledSystemPlugins.has(item.systemPluginId),
+  );
 
   const openEventDetail = (eventId: string) => {
     setSelectedEventId(eventId);
@@ -595,15 +624,21 @@ export const App: React.FC = () => {
   const renderPage = () => {
     if (activeModule) {
       const ModComp = activeModule.component;
-      return <ModComp />;
+      return (
+        <PluginErrorBoundary pluginId={activeModule.id}>
+          <ModComp onNavigate={setRoute} />
+        </PluginErrorBoundary>
+      );
     }
-    if (route === '/analytics') return <AnalyticsPage />;
-    if (route === '/conversations') return <ConversationsPage />;
-    if (route === '/events') {
+    if (route === '/analytics' && !disabledSystemPlugins.has('builtin-analytics')) return <AnalyticsPage />;
+    if (route === '/conversations' && !disabledSystemPlugins.has('builtin-conversations')) return <ConversationsPage />;
+    if (route === '/events' && !disabledSystemPlugins.has('builtin-events')) {
       return <EventsPage initialSelectedId={selectedEventId} onChanged={refreshCounts} />;
     }
-    if (route === '/modules') return <ModulesPage onNavigate={setRoute} />;
-    if (route === '/schedules') return <SchedulesPage onChanged={refreshCounts} />;
+    if (route === '/modules') return <ModulesPage onNavigate={setRoute} onChanged={refreshCounts} />;
+    if (route === '/schedules' && !disabledSystemPlugins.has('builtin-schedules')) {
+      return <SchedulesPage onChanged={refreshCounts} />;
+    }
     if (route === '/settings') return <SettingsPage onChanged={refreshCounts} />;
     return <OverviewPage onNavigate={setRoute} onSelectEvent={openEventDetail} />;
   };
@@ -643,10 +678,10 @@ export const App: React.FC = () => {
             </button>
           ))}
 
-          {REGISTERED_MODULE_PAGES.length > 0 && (
+          {REGISTERED_MODULE_PAGES.some((m) => !disabledFeaturePlugins.has(m.id)) && (
             <>
               {!collapsed && <div className="sidebar-group-label">业务应用</div>}
-              {REGISTERED_MODULE_PAGES.map((mod) => (
+              {REGISTERED_MODULE_PAGES.filter((mod) => !disabledFeaturePlugins.has(mod.id)).map((mod) => (
                 <button
                   key={mod.id}
                   type="button"

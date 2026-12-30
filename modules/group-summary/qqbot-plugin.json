@@ -1,0 +1,55 @@
+{
+  "id": "group-summary",
+  "name": "群聊日报与总结海报",
+  "version": "0.1.0",
+  "kind": "feature",
+  "description": "自动汇总群聊精华、生成可分享 PNG 海报，并提供各群统计、定时任务、Token 消耗与 Prompt 配置管理页。",
+  "author": "WideLee",
+  "license": "MIT",
+  "homepage": "https://github.com/WideLee/qqbot-expert/tree/main/modules/group-summary",
+  "compat": {
+    "starter": ">=0.1.0",
+    "sdk": ">=0.1.0",
+    "node": ">=22.5.0"
+  },
+  "entry": {
+    "server": "./dist/index.js",
+    "web": "./src/ui/entry.tsx",
+    "e2e": "./dist/e2e.js"
+  },
+  "priority": 100,
+  "uiSlots": [
+    {
+      "slot": "nav",
+      "path": "/modules/group-summary",
+      "label": "群聊总结与海报",
+      "icon": "FileBarChart2",
+      "group": "modules",
+      "order": 10
+    }
+  ],
+  "capabilities": {
+    "required": [
+      "GROUP_MESSAGE_CREATE",
+      "GROUP_AT_MESSAGE_CREATE",
+      "INTERACTION_CREATE",
+      "uploadGroupMedia",
+      "sendGroupMessage"
+    ],
+    "optional": [
+      "proactive_group_message"
+    ]
+  },
+  "businessEvents": [
+    "summary.created",
+    "poster.generated"
+  ],
+  "secrets": [
+    "group_summary_llm_api_key"
+  ],
+  "permissions": {
+    "fsWrite": false,
+    "networkOutbound": true,
+    "coreApi": ["storage.module", "media.save", "llm.complete", "poster.render"]
+  }
+}

@@ -26,7 +26,10 @@
    - 安全密钥管理：`local/secrets.json`（`0600`，永不回显明文）；
    - 浅/暗双主题 React/Vite 管理端（`Overview` / `AnalyticsPage` / `ConversationsPage` / `EventsPage` / `ModulesPage` / `SchedulesPage` / `SettingsPage`）；
    - 无头 E2E CLI（`npm run test:e2e`）+ 单进程 PID 控制（`bot-ctl.mjs`）+ `AGENTS.md` + CloudBase `Dockerfile`/`cloudbaserc.json`。
-3. **`modules/*`**：
-   - 独立可分享业务模块，与本地密钥/数据完全隔离。MVP 首期交付 `modules/group-summary`（群聊总结 + 海报 PNG + 专属管理后台页 + 完整 E2E 用例）。新增模块需按 `packages/starter/AGENTS.md` 5 步清单完成静态注册。
+3. **`modules/*` + 插件微内核（详见 [PLUGIN_ARCHITECTURE_RFC.md](PLUGIN_ARCHITECTURE_RFC.md)）**：
+   - 基于 `qqbot-plugin.json`（兼容 `module.json`）实现前后端零改动自动发现加载（后端 `plugin-loader.ts` + 前端 Vite `virtual:qqbot-plugins` + UI 槽位 + `PluginErrorBoundary`）；
+   - `ScopedSecretStore` 强制密钥白名单隔离（阻断 `qqbot_app_secret` 与管理员凭据），支持 `beforeEvent` / `afterSend` 中间件钩子与 `services` 共享服务总线；
+   - 去中心化两源插件生态（官方 `modules/` + GitHub `topic:qqbot-expert-plugin`），通过 `plugin-cli.mjs` 支持 `search / audit / add / list / enable / disable / update / remove / eject / scaffold`；正式上云前须 `plugin:eject` 至 `modules/`，`local/` 永不进镜像；
+   - 4 个内置系统插件（数据统计 / 会话管理 / 事件与追踪 / 定时任务）均可在插件中心按需停用，必备连接/鉴权/诊断/插件中心保留在内核。
 4. **`skills/qqbot-dev` + `distributions/workbuddy`**：
    - 标准 `agentskills.io` Skill（含 `chat-login.mjs` / `share-qr.mjs` / `diagnose.mjs` / `verify-project.mjs` 与纯白底 `qqbot-support-assistant-qr.png`），WorkBuddy 专家包通过 `npm run experts:sync` 自动同步构建。

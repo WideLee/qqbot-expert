@@ -14,5 +14,11 @@
       "@/*": ["./web/*"]
     }
   },
-  "include": ["web/**/*.ts", "web/**/*.tsx", "../../modules/*/src/ui/**/*.ts", "../../modules/*/src/ui/**/*.tsx"]
+  "include": [
+    "web/**/*.ts",
+    "web/**/*.tsx",
+    "web/types/**/*.d.ts",
+    "../../modules/*/src/ui/**/*.ts",
+    "../../modules/*/src/ui/**/*.tsx"
+  ]
 }

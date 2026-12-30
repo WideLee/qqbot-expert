@@ -1,28 +1,19 @@
 import { BotRuntime } from './runtime.js';
 import { listenStarterServer } from './index.js';
-import type { BotModule } from './types.js';
-
-async function loadModules(): Promise<BotModule[]> {
-  const modules: BotModule[] = [];
-  try {
-    const mod = (await import('@qqbot/module-group-summary' as string)) as { groupSummaryModule?: BotModule };
-    if (mod.groupSummaryModule) {
-      modules.push(mod.groupSummaryModule);
-    }
-  } catch (err) {
-    console.warn('[starter] Optional module @qqbot/module-group-summary not loaded:', (err as Error).message);
-  }
-  return modules;
-}
+import { loadDiscoveredPlugins } from './plugin-loader.js';
 
 async function main(): Promise<void> {
-  const modules = await loadModules();
-  const runtime = new BotRuntime({ modules });
+  const { modules, failed } = await loadDiscoveredPlugins();
+  for (const f of failed) {
+    console.warn(`[starter] Plugin "${f.id}" skipped (${f.source}): ${f.error}`);
+  }
+  const runtime = new BotRuntime({ modules, failedPlugins: failed });
   await runtime.start({ enableRealTimers: true });
 
   const port = Number(process.env.PORT ?? 3210);
   const started = await listenStarterServer({ runtime, port });
-  console.log(`QQBot Starter running at ${started.url} (mode=${runtime.getStatus().mode}, modules=${modules.map((m) => m.id).join(',')})`);
+  const loadedSummary = modules.map((m) => m.id).join(',') || 'none';
+  console.log(`QQBot Starter running at ${started.url} (mode=${runtime.getStatus().mode}, modules=${loadedSummary})`);
   if (started.initialAdminCredentials) {
     console.log('');
     console.log('=== QQBot 控制台首次启动初始管理员账号（仅显示一次）===');

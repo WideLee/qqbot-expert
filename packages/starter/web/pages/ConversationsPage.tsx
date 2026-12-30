@@ -9,6 +9,8 @@ import {
   SearchInput,
   TopBar,
 } from '../components/index';
+import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
+import { REGISTERED_MESSAGE_RENDERERS } from '../modules/registry';
 
 interface ConversationItem {
   sceneType: 'group' | 'c2c';
@@ -351,7 +353,24 @@ export const ConversationsPage: React.FC = () => {
                                 </span>
                               </div>
                               <div className={`chat-bubble ${isBot ? 'bot' : 'user'}`}>
-                                <div className="chat-text">{m.content}</div>
+                                {(() => {
+                                  const customRenderer = REGISTERED_MESSAGE_RENDERERS.find((r) => {
+                                    try {
+                                      return r.match(m);
+                                    } catch {
+                                      return false;
+                                    }
+                                  });
+                                  if (customRenderer) {
+                                    const CustomComp = customRenderer.component;
+                                    return (
+                                      <PluginErrorBoundary pluginId={customRenderer.id}>
+                                        <CustomComp message={m} />
+                                      </PluginErrorBoundary>
+                                    );
+                                  }
+                                  return <div className="chat-text">{m.content}</div>;
+                                })()}
                                 {m.mediaUrl && (
                                   <a href={m.mediaUrl} target="_blank" rel="noreferrer" className="chat-media-link">
                                     <img src={m.mediaUrl} alt="机器人发送的图片" className="chat-media-img" />

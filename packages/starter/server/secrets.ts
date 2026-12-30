@@ -2,6 +2,64 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MaskedSecretInfo, SecretStore } from './types.js';
 
+export const CORE_PROTECTED_SECRETS = new Set<string>([
+  'qqbot_app_secret',
+  'admin_session_secret',
+  'admin_password_hash',
+  'admin_access_token',
+]);
+
+export function isCoreProtectedSecret(key: string): boolean {
+  return CORE_PROTECTED_SECRETS.has(key.trim().toLowerCase());
+}
+
+export function createScopedSecretStore(
+  backing: SecretStore,
+  pluginId: string,
+  declaredKeys: string[],
+): SecretStore {
+  const allowed = new Set<string>();
+  for (const key of declaredKeys) {
+    const trimmed = String(key ?? '').trim();
+    if (!trimmed) continue;
+    if (isCoreProtectedSecret(trimmed)) {
+      throw new Error(
+        `[plugin-security] Plugin "${pluginId}" is forbidden from declaring protected secret "${trimmed}"`,
+      );
+    }
+    allowed.add(trimmed);
+  }
+
+  const assertAllowed = (key: string): string => {
+    const trimmed = String(key ?? '').trim();
+    if (!trimmed || isCoreProtectedSecret(trimmed) || !allowed.has(trimmed)) {
+      throw new Error(
+        `[plugin-security] Plugin "${pluginId}" is not allowed to access secret "${trimmed}"`,
+      );
+    }
+    return trimmed;
+  };
+
+  return {
+    getSecret(key: string): string | null {
+      return backing.getSecret(assertAllowed(key));
+    },
+    setSecret(key: string, value: string): void {
+      backing.setSecret(assertAllowed(key), value);
+    },
+    deleteSecret(key: string): void {
+      backing.deleteSecret(assertAllowed(key));
+    },
+    listMaskedSecrets(keys?: string[]): MaskedSecretInfo[] {
+      const targetKeys =
+        keys !== undefined
+          ? keys.filter((k) => allowed.has(k) && !isCoreProtectedSecret(k))
+          : Array.from(allowed);
+      return backing.listMaskedSecrets(targetKeys);
+    },
+  };
+}
+
 export function maskSecretValue(value: string | null | undefined): string {
   if (!value) return '';
   if (value.length <= 6) return '••••••';

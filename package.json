@@ -29,7 +29,8 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "build": "npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter && npm run build -w @qqbot/module-group-summary && npm run build:web -w @qqbot/starter",
+    "build": "npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter && node packages/starter/scripts/build-plugins.mjs && npm run build:web -w @qqbot/starter",
+    "build:plugins": "node packages/starter/scripts/build-plugins.mjs",
     "test": "npm test -w @qqbot/sdk",
     "test:e2e": "node packages/starter/dist/server/cli-e2e.js",
     "ui:check-colors": "node packages/starter/scripts/check-color-tokens.mjs",
@@ -47,6 +48,16 @@
     "report:issue": "node skills/qqbot-dev/scripts/diagnose.mjs --github-issue",
     "share:community": "node skills/qqbot-dev/scripts/share-community.mjs",
     "init:project": "node skills/qqbot-dev/scripts/init-project.mjs",
-    "upgrade:base": "node skills/qqbot-dev/scripts/upgrade-base.mjs"
+    "upgrade:base": "node skills/qqbot-dev/scripts/upgrade-base.mjs",
+    "plugin:search": "node skills/qqbot-dev/scripts/plugin-cli.mjs search",
+    "plugin:audit": "node skills/qqbot-dev/scripts/plugin-cli.mjs audit",
+    "plugin:add": "node skills/qqbot-dev/scripts/plugin-cli.mjs add",
+    "plugin:list": "node skills/qqbot-dev/scripts/plugin-cli.mjs list",
+    "plugin:enable": "node skills/qqbot-dev/scripts/plugin-cli.mjs enable",
+    "plugin:disable": "node skills/qqbot-dev/scripts/plugin-cli.mjs disable",
+    "plugin:update": "node skills/qqbot-dev/scripts/plugin-cli.mjs update",
+    "plugin:remove": "node skills/qqbot-dev/scripts/plugin-cli.mjs remove",
+    "plugin:eject": "node skills/qqbot-dev/scripts/plugin-cli.mjs eject",
+    "plugin:scaffold": "node skills/qqbot-dev/scripts/plugin-cli.mjs scaffold"
   }
 }
