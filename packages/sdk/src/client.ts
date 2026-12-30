@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { QQBotApiError, diagnoseError, isRetryableError, isTokenInvalidError } from './errors.js';
 import { ReplySession, StreamReplyController, type ReplySessionOptions, type StreamReplyOptions } from './helpers.js';
+import { DEFAULT_USER_AGENT } from './version.js';
 import {
   DEFAULT_API_BASE_URL,
   DEFAULT_TOKEN_URL,
@@ -144,6 +145,7 @@ export class QQBotClient {
   private readonly apiBaseUrl: string;
   private readonly tokenUrl: string;
   private readonly fetchImpl: FetchLike;
+  private readonly userAgent: string;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
   private readonly now: () => number;
@@ -222,6 +224,7 @@ export class QQBotClient {
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, '');
     this.tokenUrl = options.tokenUrl ?? DEFAULT_TOKEN_URL;
     this.fetchImpl = options.fetchImpl ?? (globalThis.fetch.bind(globalThis) as unknown as FetchLike);
+    this.userAgent = options.userAgent?.trim() || DEFAULT_USER_AGENT;
     this.maxRetries = options.maxRetries ?? 2;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
     this.now = options.now ?? (() => Date.now());
@@ -340,6 +343,7 @@ export class QQBotClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
+          'User-Agent': this.userAgent,
         },
         body: JSON.stringify({
           appId: this.appId,
@@ -391,6 +395,7 @@ export class QQBotClient {
         headers: {
           Authorization: `QQBot ${token}`,
           'Content-Type': 'application/json; charset=utf-8',
+          'User-Agent': this.userAgent,
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
@@ -484,6 +489,10 @@ export class QQBotClient {
       '/v2/generate_url_link',
       callbackData ? { callback_data: callbackData } : {},
     );
+  }
+
+  public getUserAgent(): string {
+    return this.userAgent;
   }
 
   public getGatewayUrl(): Promise<{ url: string }> {
@@ -629,6 +638,7 @@ export class QQBotClient {
   private async putBinary(url: string, data: Buffer, contentType?: string): Promise<{ etag: string }> {
     const headers: Record<string, string> = {
       'Content-Length': String(data.length),
+      'User-Agent': this.userAgent,
     };
     if (contentType) headers['Content-Type'] = contentType;
     const res = await this.fetchImpl(url, {

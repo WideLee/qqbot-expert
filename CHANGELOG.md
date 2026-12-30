@@ -2,6 +2,15 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.2.1] - 2026-12-30
+
+### Added
+- **全链路统一 `User-Agent: QQBotExpert/0.2.1`**：
+  - `@qqbot/sdk`：新增 `packages/sdk/src/version.ts`（导出 `QQBOT_EXPERT_VERSION`、`DEFAULT_USER_AGENT`），在 `getAppAccessToken`、全部 `api.bot.qq.com` HTTP 请求、分片上传预签名 PUT、扫码绑定任务接口与 `downloadAttachment()` 中统一携带 `User-Agent`；支持 `QQBotClientOptions.userAgent` 与 `WebSocketTransportOptions.userAgent` 自定义覆盖。
+  - **WebSocket 网关**：Upgrade 握手请求携带 `headers: { 'User-Agent': this.userAgent }`，`Op2 Identify` 上报 `properties: { $os, $browser, $device }`。
+  - **Skill CLI 运维脚本**：`_qqbot-mini.mjs` 动态从 `SKILL.md` / 根 `package.json` 读取版本生成 `USER_AGENT`，统一应用于 `plugin-cli.mjs`、`lookup-wiki.mjs` 及底座拉取/升级请求。
+  - 新增 SDK 单元测试验证 HTTP、QR 绑定、下载与本地 `WebSocketServer` 握手/Identify `properties`。
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

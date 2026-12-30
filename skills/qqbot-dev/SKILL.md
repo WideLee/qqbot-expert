@@ -3,7 +3,7 @@ name: qqbot-dev
 description: "Build, test, debug, extend via pluggable plugins, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
   author: QQBotExpert
-  version: "0.2.0"
+  version: "0.2.1"
   standard: "agentskills.io"
   docs_baseline: "2026-12-25"
 ---

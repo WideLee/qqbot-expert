@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, it } from 'node:test';
 import { WebSocketServer } from 'ws';
 import {
+  DEFAULT_USER_AGENT,
   EventDeduplicator,
   GatewayOpCode,
   HeadlessSimulator,
@@ -14,8 +15,10 @@ import {
   SlidingWindowRateLimiter,
   WebSocketTransport,
   WebhookTransport,
+  createQrBindTask,
   decryptQrBindSecret,
   diagnoseError,
+  downloadAttachment,
   isRetryableError,
   signWebhookMessage,
   startQrConnect,
@@ -622,6 +625,127 @@ describe('@qqbot/sdk', () => {
     for (const rec of sent) {
       assert.equal(rec.timestamp, '2026-12-27T15:53:28.456Z');
       assert.ok(rec.timestamp.endsWith('Z'));
+    }
+  });
+
+  it(`sends unified ${DEFAULT_USER_AGENT} User-Agent on HTTP, QR bind, download, and WebSocket`, async () => {
+    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.2.1');
+    const seenUa: Array<{ url: string; ua: string | undefined }> = [];
+    const mockFetch = async (url: string, init?: { headers?: Record<string, string> }) => {
+      seenUa.push({ url, ua: init?.headers?.['User-Agent'] });
+      if (url.includes('/getAppAccessToken')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ access_token: 'tok_ua', expires_in: 7200 }),
+        };
+      }
+      if (url.includes('create_bind_task')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ retcode: 0, data: { task_id: 'ua_task_1' } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/plain' },
+        text: async () => JSON.stringify({ id: 'bot_1', username: 'Bot', bot: true }),
+      };
+    };
+
+    const client = new QQBotClient({ appId: 'app_ua', clientSecret: 'sec_ua', fetchImpl: mockFetch });
+    assert.equal(client.getUserAgent(), DEFAULT_USER_AGENT);
+    await client.getBotInfo();
+    await createQrBindTask({ fetchImpl: mockFetch });
+    await downloadAttachment('https://example.com/file.txt', { fetchImpl: mockFetch });
+    assert.ok(seenUa.length >= 4);
+    for (const item of seenUa) {
+      assert.equal(item.ua, DEFAULT_USER_AGENT, `Expected default User-Agent for ${item.url}`);
+    }
+
+    // Custom User-Agent override on QQBotClient
+    const customSeen: string[] = [];
+    const customClient = new QQBotClient({
+      appId: 'app_ua2',
+      clientSecret: 'sec_ua2',
+      userAgent: 'MyCustomBot/1.0.0',
+      fetchImpl: async (url, init) => {
+        customSeen.push(init?.headers?.['User-Agent'] ?? '');
+        if (url.includes('/getAppAccessToken')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            text: async () => JSON.stringify({ access_token: 'tok_ua2', expires_in: 7200 }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ id: 'bot_2', username: 'Bot2', bot: true }),
+        };
+      },
+    });
+    await customClient.getBotInfo();
+    assert.deepEqual(customSeen, ['MyCustomBot/1.0.0', 'MyCustomBot/1.0.0']);
+
+    // WebSocket handshake User-Agent + Op2 Identify properties
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise<void>((resolve) => wss.once('listening', resolve));
+    const wsPort = (wss.address() as AddressInfo).port;
+    let handshakeUa: string | undefined;
+    let identifyProps: Record<string, string> | undefined;
+
+    wss.on('connection', (socket, req) => {
+      handshakeUa = req.headers['user-agent'];
+      socket.send(JSON.stringify({ op: GatewayOpCode.Hello, d: { heartbeat_interval: 60_000 } }));
+      socket.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString()) as { op: number; d?: { properties?: Record<string, string> } };
+        if (msg.op === GatewayOpCode.Identify) {
+          identifyProps = msg.d?.properties;
+          socket.send(JSON.stringify({ op: GatewayOpCode.Dispatch, t: 'READY', s: 1, d: { session_id: 's_ua' } }));
+        }
+      });
+    });
+
+    const wsClient = new QQBotClient({
+      appId: 'app_ws_ua',
+      clientSecret: 'sec_ws_ua',
+      fetchImpl: async (url) => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () =>
+          url.includes('/getAppAccessToken')
+            ? JSON.stringify({ access_token: 'tok_ws_ua', expires_in: 7200 })
+            : JSON.stringify({ url: `ws://127.0.0.1:${wsPort}` }),
+      }),
+    });
+
+    let readyResolve!: () => void;
+    const readyPromise = new Promise<void>((resolve) => {
+      readyResolve = resolve;
+    });
+    const transport = new WebSocketTransport({
+      client: wsClient,
+      firstHeartbeatJitter: false,
+      onReady: () => readyResolve(),
+    });
+    try {
+      await transport.start(async () => {});
+      await readyPromise;
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(handshakeUa, DEFAULT_USER_AGENT);
+      assert.equal(identifyProps?.$browser, DEFAULT_USER_AGENT);
+      assert.equal(identifyProps?.$device, DEFAULT_USER_AGENT);
+    } finally {
+      await transport.stop();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
   });
 });

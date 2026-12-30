@@ -7,6 +7,34 @@ import { DatabaseSync } from 'node:sqlite';
 
 export const REPO_CONFIG_PATH = path.resolve(import.meta.dirname, '../repo.json');
 
+function resolveFrameworkVersion() {
+  const candidates = [
+    path.resolve(import.meta.dirname, '../SKILL.md'),
+    path.resolve(import.meta.dirname, '../../../package.json'),
+  ];
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const content = fs.readFileSync(file, 'utf8');
+      if (file.endsWith('.json')) {
+        const parsed = JSON.parse(content);
+        if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
+          return parsed.version.trim();
+        }
+      } else {
+        const m = content.match(/^\s*version:\s*["']?([^"'\s]+)["']?/m);
+        if (m && m[1]) return m[1];
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return '0.2.1';
+}
+
+export const QQBOT_EXPERT_VERSION = resolveFrameworkVersion();
+export const USER_AGENT = `QQBotExpert/${QQBOT_EXPERT_VERSION}`;
+
 export function loadRepoConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(REPO_CONFIG_PATH, 'utf8'));
@@ -222,6 +250,7 @@ async function postJson(url, body, headers = {}) {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       ...headers,
     },
     body: JSON.stringify(body),
@@ -282,6 +311,7 @@ export async function fetchQQBotInfo(accessToken) {
     headers: {
       Authorization: `QQBot ${accessToken}`,
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
     },
     signal: AbortSignal.timeout(10000),
   });
@@ -326,7 +356,7 @@ export async function resolveLatestGithubRef(repoConfig, timeoutMs = 4000) {
     const res = await fetch(repoConfig.releasesApiUrl, {
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': 'qqbot-expert-cli',
+        'User-Agent': USER_AGENT,
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -354,7 +384,7 @@ export async function fetchRepoSourceToTemp(repoConfig, ref, tempRoot, opts = {}
   for (const url of archiveCandidates) {
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': 'qqbot-expert-cli' },
+        headers: { 'User-Agent': USER_AGENT },
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
       });

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { FetchLike } from '../types.js';
+import { DEFAULT_USER_AGENT } from '../version.js';
 
 export type QQBotAuthEnv = 'production' | 'test';
 
@@ -91,6 +92,7 @@ async function postJson<T>(url: string, body: Record<string, unknown>, fetchImpl
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'User-Agent': DEFAULT_USER_AGENT,
     },
     body: JSON.stringify(body),
   });

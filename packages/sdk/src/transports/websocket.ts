@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import type { QQBotClient } from '../client.js';
 import { GatewayError } from '../errors.js';
+import { DEFAULT_USER_AGENT } from '../version.js';
 import {
   DefaultIntents,
   GatewayCloseCode,
@@ -27,6 +28,7 @@ export interface WebSocketConnectionState {
 
 export interface WebSocketTransportOptions {
   client: QQBotClient;
+  userAgent?: string;
   intents?: number;
   sessionPersistence?: SessionPersistence;
   reconnectDelaysMs?: number[];
@@ -53,6 +55,7 @@ const DEFAULT_HANDSHAKE_TIMEOUT_MS = 30_000;
 export class WebSocketTransport implements QQBotTransport {
   public readonly mode = 'websocket' as const;
   private readonly client: QQBotClient;
+  private readonly userAgent: string;
   private readonly intents: number;
   private readonly sessionPersistence?: SessionPersistence;
   private readonly reconnectDelaysMs: number[];
@@ -91,6 +94,10 @@ export class WebSocketTransport implements QQBotTransport {
 
   constructor(options: WebSocketTransportOptions) {
     this.client = options.client;
+    this.userAgent =
+      options.userAgent?.trim() ||
+      (typeof options.client.getUserAgent === 'function' ? options.client.getUserAgent() : '') ||
+      DEFAULT_USER_AGENT;
     this.intents = options.intents ?? (DefaultIntents.GROUP_AND_C2C_EVENT | DefaultIntents.INTERACTION);
     this.sessionPersistence = options.sessionPersistence;
     this.reconnectDelaysMs =
@@ -260,7 +267,10 @@ export class WebSocketTransport implements QQBotTransport {
       if (this.stopped) return;
 
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(url, { handshakeTimeout: this.handshakeTimeoutMs });
+        const ws = new WebSocket(url, {
+          handshakeTimeout: this.handshakeTimeoutMs,
+          headers: { 'User-Agent': this.userAgent },
+        });
         this.currentWs = ws;
         let settled = false;
 
@@ -448,6 +458,11 @@ export class WebSocketTransport implements QQBotTransport {
             token: `QQBot ${token}`,
             intents: this.intents,
             shard: [0, 1],
+            properties: {
+              $os: process.platform,
+              $browser: this.userAgent,
+              $device: this.userAgent,
+            },
           },
         }),
       );

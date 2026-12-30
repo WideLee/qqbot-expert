@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   extractTarGz,
   loadRepoConfig,
+  USER_AGENT,
 } from './_qqbot-mini.mjs';
 
 function resolveGithubToken() {
@@ -155,7 +156,7 @@ function sha256Buffer(buf) {
 function buildGithubHeaders() {
   const headers = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'qqbot-expert-plugin-cli',
+    'User-Agent': USER_AGENT,
   };
   const token = resolveGithubToken();
   if (token) {
@@ -557,7 +558,7 @@ async function fetchOfficialPluginsLocalOrRemote(rootDir, repoCfg, query) {
           for (const fname of ['qqbot-plugin.json', 'module.json']) {
             const rawRes = await fetch(
               `https://raw.githubusercontent.com/${repo}/${repoCfg.defaultBranch || 'main'}/modules/${item.name}/${fname}`,
-              { signal: AbortSignal.timeout(4000) },
+              { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4000) },
             ).catch(() => null);
             if (rawRes?.ok) {
               manifest = await rawRes.json().catch(() => null);

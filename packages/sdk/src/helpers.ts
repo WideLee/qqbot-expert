@@ -1,6 +1,7 @@
 import dns from 'node:dns';
 import type { QQBotClient } from './client.js';
 import { isRateLimitError, QQBotApiError } from './errors.js';
+import { DEFAULT_USER_AGENT } from './version.js';
 import {
   MediaFileType,
   type ChatScope,
@@ -415,7 +416,10 @@ export async function downloadAttachment(
 
   const maxBytes = opts?.maxBytes ?? 50 * 1024 * 1024;
   if (opts?.fetchImpl) {
-    const res = await opts.fetchImpl(url, { method: 'GET', headers: {} });
+    const res = await opts.fetchImpl(url, {
+      method: 'GET',
+      headers: { 'User-Agent': DEFAULT_USER_AGENT },
+    });
     if (!res.ok) throw new Error(`Attachment download failed: HTTP ${res.status}`);
     const data = res.arrayBuffer
       ? Buffer.from(await res.arrayBuffer())
@@ -428,6 +432,7 @@ export async function downloadAttachment(
   }
 
   const res = await fetch(url, {
+    headers: { 'User-Agent': DEFAULT_USER_AGENT },
     signal: AbortSignal.timeout(opts?.timeoutMs ?? 60_000),
   });
   if (!res.ok) throw new Error(`Attachment download failed: HTTP ${res.status}`);

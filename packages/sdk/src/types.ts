@@ -713,6 +713,7 @@ export interface QQBotClientOptions {
   apiBaseUrl?: string;
   tokenUrl?: string;
   fetchImpl?: FetchLike;
+  userAgent?: string;
   maxRetries?: number;
   retryBaseDelayMs?: number;
   now?: () => number;
