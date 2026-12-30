@@ -2,6 +2,30 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.2.0] - 2026-12-30
+
+### Added
+- **微内核插件架构与零接线自动发现**（见 `docs/PLUGIN_ARCHITECTURE_RFC.md`）：
+  - 新增统一清单 `qqbot-plugin.json`（兼容旧版 `module.json`），支持 `system / middleware / provider / feature` 四类插件。
+  - 后端动态加载器 `packages/starter/server/plugin-loader.ts`（`modules/` 优先覆盖 `local/plugins/`）与单插件异常隔离；`BotRuntime` 新增 `beforeEvent` / `afterSend` / `provides` / `getStatusSummary` / `dispose` 生命周期钩子与 `services` 共享服务总线，移除 `group_summary_llm_api_key` 硬编码。
+  - 前端新增 Vite 虚拟模块 `virtual:qqbot-plugins`、`PluginErrorBoundary` 局部容错边界，并在仪表盘/统计/会话页开放 5 类标准 UI 槽位（`nav` / `overview-widget` / `analytics-widget` / `message-renderer` / `settings-tab`）。
+  - 4 个内置系统插件（数据统计 / 会话管理 / 事件与追踪 / 定时任务）支持在插件中心与 CLI 按需启停；QQ 连接、管理员鉴权、插件中心与诊断接口保留在微内核不可停用。
+  - 新增通用构建脚本 `packages/starter/scripts/build-plugins.mjs`；`modules/group-summary` 迁为首个可移植标准清单插件。
+- **去中心化插件生态 CLI 与 WebUI 插件中心**：
+  - 新增零依赖 `skills/qqbot-dev/scripts/plugin-cli.mjs`（`plugin:search / audit / add / list / enable / disable / update / remove / eject / scaffold`），采用「官方 `modules/` + GitHub `topic:qqbot-expert-plugin`」两源去中心化发现（无中央审核服务器）。
+  - 升级 `ModulesPage.tsx` 为「插件中心」（`已安装` / `发现插件` 双标签，含来源徽标、Eject、4 个内置系统插件开关及 GitHub 搜索/本机直装）。
+  - 新增 `skills/qqbot-dev/references/plugin-ecosystem.md`，并在 `SKILL.md` 融入「复用优先」选择题与第三方安全红线。
+
+### Security
+- **`ScopedSecretStore` 严格密钥白名单隔离**：硬阻断插件声明或访问 `qqbot_app_secret`、`admin_session_secret`、`admin_password_hash`、`admin_access_token` 及未声明键。
+- **安装前静态扫描与可配置门禁（Install Gates）**：默认启用 `dep-review`、`ignore-scripts`（阻断生命周期脚本并强制 `--ignore-scripts`）与 `e2e-sandbox`（失败自动回滚），支持 `strict-audit`；全面扫描 `dist/` 与 `e2e.ts`；校验 `tar -tvzf` 符号链接/硬链接/特殊设备与 `tar -tzf` 路径穿越；`POST /api/plugins/install` 与 `eject` 强制本机直连（无 `X-Forwarded-For` / `X-Real-IP` 且非 `PUBLIC_ADMIN_UI=true`）、`PLUGIN_ID_RE` 与非 `-` 参数校验。
+- **CloudRun 生产镜像加固**：`Dockerfile` 与 `.dockerignore` 严格排除整个 `local/` 目录（含 `local/plugins/`、`secrets.json`、`qqbot.db`），正式上云前须先 `plugin:eject` 迁入 `modules/`。
+
+### Changed
+- **新手首推体验升级**：WorkBuddy `plugin.json` 的 `defaultInitPrompt` 与 `quickPrompts[0]` 从高门槛的群聊总结替换为零外部 Key、私聊即玩的「**个人记账与灵感收集箱助手**」，同步补入 `benchmark-recipes.md`。
+- **可移植插件规范 & 升级工具完善**：`plugin:scaffold` 与 `group-summary` 改用自包含 `tsconfig.json` 与 `@/components/index` 路径别名，仅安装非 `@qqbot/*` 且非宿主提供的运行时依赖；`upgrade-base.mjs` 自动同步 `plugin-cli.mjs` 与 `plugin:*` 命令。
+- **Skill 与文档全面审计对齐**：修正模板体积、`ui:check-colors`/`ui:check-buttons` 门禁、双 `local/` 目录分工、`cloudbase-deploy.md` 部署检查项与 `troubleshooting-playbook.md` 编号。
+
 ## [0.1.4] - 2026-12-28
 
 ### Changed
