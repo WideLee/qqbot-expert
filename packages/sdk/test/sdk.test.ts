@@ -539,13 +539,57 @@ describe('@qqbot/sdk', () => {
     const link = await client.generateUrlLink('ref_123');
     assert.ok(link.data.url.includes('ref_123'));
 
-    // ReplySession auto-increments msg_seq
+    // ReplySession auto-increments msg_seq for passive replies and omits msg_seq for proactive messages
     const msgId = 'msg_sess_1';
     sim.validator.registerInboundMessage({ msgId, scene: 'group', targetId: 'g_s1' });
     const reply = client.createReplySession({ scope: 'group', targetId: 'g_s1', msgId });
     await reply.text('first');
     await reply.markdown('# second');
     assert.equal(reply.getCurrentSeq(), 3);
+
+    sim.validator.registerInboundEvent('evt_sess_1');
+    const eventReply = client.createReplySession({ scope: 'group', targetId: 'g_s1', eventId: 'evt_sess_1' });
+    await eventReply.text('via event');
+
+    const proactiveReply = client.createReplySession({ scope: 'group', targetId: 'g_s1' });
+    await proactiveReply.text('proactive push');
+
+    await reply.text('with button', {
+      keyboard: {
+        content: {
+          rows: [
+            {
+              buttons: [
+                {
+                  id: 'auto_md',
+                  render_data: { label: '点我', style: 4 },
+                  action: { type: 1, permission: { type: 2 }, data: 'sdk:btn' },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    const msgCalls = sim.getOutboundCalls().filter((c) => c.path === '/v2/groups/g_s1/messages');
+    const b0 = msgCalls[0].body as Record<string, unknown>;
+    const b1 = msgCalls[1].body as Record<string, unknown>;
+    const b2 = msgCalls[2].body as Record<string, unknown>;
+    const b3 = msgCalls[3].body as Record<string, unknown>;
+    const b4 = msgCalls[4].body as Record<string, unknown>;
+    assert.equal(b0.msg_id, msgId);
+    assert.equal(b0.msg_seq, 1);
+    assert.equal(b1.msg_id, msgId);
+    assert.equal(b1.msg_seq, 2);
+    assert.equal(b2.event_id, 'evt_sess_1');
+    assert.equal(b2.msg_seq, 1);
+    assert.equal('msg_id' in b3, false);
+    assert.equal('event_id' in b3, false);
+    assert.equal('msg_seq' in b3, false);
+    assert.equal(b4.msg_type, 2);
+    assert.equal((b4.markdown as { content?: string })?.content, 'with button');
+    assert.equal('content' in b4, false);
 
     // StreamReplyController manages input_state 1 -> 20 with suggest_prompt
     const stream = client.c2c.createStreamReply({ userOpenid: 'u_str', msgId: 'm_str', throttleMs: 300 });
@@ -629,7 +673,7 @@ describe('@qqbot/sdk', () => {
   });
 
   it(`sends unified ${DEFAULT_USER_AGENT} User-Agent on HTTP, QR bind, download, and WebSocket`, async () => {
-    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.2.2');
+    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.2.3');
     const seenUa: Array<{ url: string; ua: string | undefined }> = [];
     const mockFetch = async (url: string, init?: { headers?: Record<string, string> }) => {
       seenUa.push({ url, ua: init?.headers?.['User-Agent'] });
@@ -747,5 +791,131 @@ describe('@qqbot/sdk', () => {
       await transport.stop();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
+  });
+
+  it('covers interactive keyboard/ACK, stateful menu, panel CRUD, recall, media helpers, group mgmt, and guild/DM', async () => {
+    const sim = new HeadlessSimulator();
+    const client = new QQBotClient({
+      appId: 'app_full',
+      clientSecret: 'sec_full',
+      fetchImpl: sim.createFetchImpl(),
+      now: () => sim.clock.now(),
+    });
+    const receivedInteractions: string[] = [];
+    await sim.transport.start(async (ev) => {
+      if (ev.t === 'INTERACTION_CREATE') {
+        const d = ev.d as { id: string; group_openid?: string };
+        receivedInteractions.push(d.id);
+        await client.replyInteraction(d.id, 0);
+        if (d.group_openid) {
+          await client.sendGroupMessage(d.group_openid, {
+            msg_type: 0,
+            content: '已收到按钮点击',
+            event_id: d.id,
+            msg_seq: 1,
+          });
+        }
+      }
+    });
+
+    // 1. Inline keyboard + interaction ACK + event_id reply
+    const msgId = await sim.injectGroupAtMessage({ groupOpenid: 'g_full', memberOpenid: 'u_full', content: '/vote' });
+    await client.sendGroupMessage('g_full', {
+      msg_type: 0,
+      content: '请投票',
+      msg_id: msgId,
+      msg_seq: 1,
+      keyboard: {
+        content: {
+          rows: [
+            {
+              buttons: [
+                {
+                  id: 'b1',
+                  render_data: { label: '赞成', visited_label: '已赞成', style: 1 },
+                  action: { type: 1, permission: { type: 2 }, data: 'vote:yes' },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    await sim.injectInteraction({ scene: 'group', groupOpenid: 'g_full', memberOpenid: 'u_full', buttonData: 'vote:yes' });
+    assert.equal(receivedInteractions.length, 1);
+
+    // 2. Stateful C2C custom menu
+    const putRes = await client.menu.putMenu({
+      menu: { items: [{ name: '帮助', type: 'send_message', send_message: '帮助' }] },
+    });
+    assert.equal(putRes.version, 1);
+    const gotMenu = await client.menu.getMenu();
+    assert.equal(gotMenu.version, 1);
+    assert.equal(gotMenu.menu?.items.length, 1);
+
+    // 3. Stateful command panel CRUD + target
+    const createdPanel = await client.menu.createPanel({
+      scope: 'group',
+      target_type: 'specific',
+      group_openids: ['g_full'],
+      panel: { items: [{ name: '/vote', desc: '发起投票', type: 'command', command: '/vote' }] },
+    });
+    assert.ok(createdPanel.panel_id);
+    const listedPanels = await client.menu.listPanels('group');
+    assert.equal(listedPanels.records.length, 1);
+    const gotPanel = await client.menu.getPanel(createdPanel.panel_id);
+    assert.equal(gotPanel.panel.items[0].command, '/vote');
+    const updatedPanel = await client.menu.updatePanel(createdPanel.panel_id, {
+      panel: { items: [{ name: '/poll', desc: '新版投票', type: 'command', command: '/poll' }] },
+    });
+    assert.equal(updatedPanel.panel.items[0].command, '/poll');
+    await client.menu.updatePanelTarget(createdPanel.panel_id, { op: 'add', group_openids: ['g_2'] });
+    await client.menu.deletePanel(createdPanel.panel_id);
+    assert.equal((await client.menu.listPanels('group')).records.length, 0);
+
+    // 4. Recall & input notify
+    const c2cMsgId = await sim.injectC2CMessage({ userOpenid: 'u_full', content: 'hi' });
+    const notifyRes = await client.sendInputNotify('u_full', { msgId: c2cMsgId, inputSecond: 10 });
+    assert.ok(notifyRes.id);
+    await client.recallGroupMessage('g_full', 'msg_r1');
+    await client.recallC2CMessage('u_full', 'msg_r2', true);
+
+    // 5. Media helpers (sendImage / sendVideo / sendVoice / uploadMediaAuto)
+    const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await client.group.sendImage('g_full', { kind: 'buffer', buffer: pngBuf, fileName: 'a.png' }, { msg_id: msgId, msg_seq: 2 });
+    await client.sendVideo('group', 'g_full', { kind: 'buffer', buffer: Buffer.from('mp4'), fileName: 'v.mp4' }, { msg_id: msgId, msg_seq: 3 });
+    await client.sendVoice('c2c', 'u_full', { kind: 'buffer', buffer: Buffer.from('silk'), fileName: 'a.silk' }, { msg_id: c2cMsgId, msg_seq: 2 });
+    const autoSmall = await client.uploadMediaAuto('c2c', 'u_full', {
+      fileType: MediaFileType.FILE,
+      source: { kind: 'buffer', buffer: Buffer.from('small'), fileName: 's.txt' },
+    });
+    assert.ok(autoSmall.file_info);
+
+    // 6. Group info, announces, blacklist, mute, join approval + strategy CRUD
+    const gInfo = await client.group.getInfo('g_full');
+    assert.equal(gInfo.group_openid, 'g_full');
+    const announces = await client.group.getAnnounces('g_full', { limit: 10 });
+    assert.equal(Array.isArray(announces.announces), true);
+    await client.group.updateBlacklist('g_full', { op: 'add', member_openids: ['m_bad'] });
+    await client.group.getBlacklist('g_full');
+    await client.group.updateMuteSetting('g_full', { global_rule: { mode: 'none' } });
+    await client.group.getMuteSetting('g_full');
+    await client.group.approveJoinRequest('g_full', 'm_req', { op: 'approve' });
+
+    const strat = await client.group.createJoinStrategy({ name: '默认放行', enabled: true });
+    assert.ok(strat.strategy_id);
+    assert.equal((await client.group.listJoinStrategies()).strategies?.length, 1);
+    const stratUpd = await client.group.updateJoinStrategy(strat.strategy_id!, { enabled: false });
+    assert.equal(stratUpd.enabled, false);
+    await client.group.deleteJoinStrategy(strat.strategy_id!);
+    assert.equal((await client.group.listJoinStrategies()).strategies?.length, 0);
+
+    // 7. Guild & DM
+    const guilds = await client.getUserGuilds();
+    assert.equal(guilds.length, 1);
+    const chRes = await client.sendChannelMessage('ch_1', { content: 'hello channel' });
+    assert.ok(chRes.id);
+    const dmRes = await client.sendDmMessage('guild_sim_1', { content: 'hello dm' });
+    assert.ok(dmRes.id);
   });
 });

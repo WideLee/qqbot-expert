@@ -7,7 +7,10 @@ const SESSION_SECRET_KEY = 'admin_session_secret';
 const PASSWORD_HASH_KEY = 'admin_password_hash';
 const ADMIN_AUTH_KV_NS = 'core';
 const ADMIN_AUTH_KV_KEY = 'admin_auth';
+const MAGIC_JTI_KV_KEY = 'used_magic_jtis';
 const DEFAULT_TTL_SEC = 7 * 24 * 3600;
+const DEFAULT_MAGIC_TTL_SEC = 600;
+const MAX_MAGIC_TTL_SEC = 3600;
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_FAILURES = 5;
 const RATE_LIMIT_GLOBAL_MAX_FAILURES = 50;
@@ -40,6 +43,8 @@ export interface SessionPayload {
   ver: number;
   iat: number;
   exp: number;
+  typ?: string;
+  jti?: string;
 }
 
 export type LoginResult =
@@ -55,6 +60,8 @@ export type LoginResult =
       error: string;
       retryAfterSec?: number;
     };
+
+export type MagicLoginResult = LoginResult;
 
 export function generateReadablePassword(length = 12): string {
   let out = '';
@@ -246,6 +253,162 @@ export class AdminAuthManager {
     return `${signingInput}.${base64UrlEncode(sig)}`;
   }
 
+  public issueMagicLoginToken(
+    ttlSec = DEFAULT_MAGIC_TTL_SEC,
+  ): { token: string; expiresInSec: number; username: string } {
+    const secret = this.ensureSessionSecret();
+    const meta = this.getMeta();
+    const clampedTtl = Math.max(30, Math.min(MAX_MAGIC_TTL_SEC, Math.floor(Number(ttlSec) || DEFAULT_MAGIC_TTL_SEC)));
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const payload = base64UrlEncode(
+      JSON.stringify({
+        typ: 'magic',
+        jti: crypto.randomBytes(12).toString('hex'),
+        sub: meta.username,
+        ver: meta.tokenVersion,
+        iat: nowSec,
+        exp: nowSec + clampedTtl,
+      } satisfies SessionPayload),
+    );
+    const signingInput = `${header}.${payload}`;
+    const sig = crypto.createHmac('sha256', secret).update(signingInput).digest();
+    return {
+      token: `${signingInput}.${base64UrlEncode(sig)}`,
+      expiresInSec: clampedTtl,
+      username: meta.username,
+    };
+  }
+
+  /**
+   * Best-effort burns a valid unused magic token's jti when clicked in an already-authenticated browser,
+   * so single-use links cannot be replayed by another client after being clicked.
+   */
+  public tryBurnMagicToken(token: string): void {
+    try {
+      if (!token || typeof token !== 'string') return;
+      const parts = token.split('.');
+      if (parts.length !== 3) return;
+      const [headerB64, payloadB64, sigB64] = parts;
+      const secret = (process.env.ADMIN_SESSION_SECRET ?? '').trim().length >= 32
+        ? (process.env.ADMIN_SESSION_SECRET ?? '').trim()
+        : this.secrets.getSecret(SESSION_SECRET_KEY);
+      if (!secret) return;
+      const signingInput = `${headerB64}.${payloadB64}`;
+      const expectedSigB64 = base64UrlEncode(crypto.createHmac('sha256', secret).update(signingInput).digest());
+      const a = Buffer.from(sigB64, 'utf8');
+      const b = Buffer.from(expectedSigB64, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return;
+      const payload = JSON.parse(base64UrlDecode(payloadB64)) as Partial<SessionPayload>;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        payload.typ !== 'magic' ||
+        typeof payload.jti !== 'string' ||
+        payload.jti.length < 8 ||
+        typeof payload.exp !== 'number' ||
+        payload.exp <= nowSec
+      ) {
+        return;
+      }
+      const rawUsed = this.storage.getModuleKv<Record<string, number>>(ADMIN_AUTH_KV_NS, MAGIC_JTI_KV_KEY) ?? {};
+      const usedMap = new Map<string, number>(
+        Object.entries(rawUsed).filter(([, exp]) => typeof exp === 'number' && exp > nowSec),
+      );
+      if (usedMap.has(payload.jti)) return;
+      usedMap.set(payload.jti, payload.exp);
+      const trimmedEntries = Array.from(usedMap.entries())
+        .sort((x, y) => y[1] - x[1])
+        .slice(0, 500);
+      this.storage.setModuleKv(ADMIN_AUTH_KV_NS, MAGIC_JTI_KV_KEY, Object.fromEntries(trimmedEntries));
+    } catch {
+      // best-effort only
+    }
+  }
+
+  public consumeMagicLoginToken(token: string, ip: string): MagicLoginResult {
+    const rate = this.checkRateLimit(ip);
+    if (!rate.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        error: `尝试次数过多，请在 ${rate.retryAfterSec} 秒后重试`,
+        retryAfterSec: rate.retryAfterSec,
+      };
+    }
+
+    const invalidMsg = '一键登录链接已失效或已使用，请重新生成或使用账号密码登录';
+    if (!token || typeof token !== 'string') {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+    const [headerB64, payloadB64, sigB64] = parts;
+    const secret = (process.env.ADMIN_SESSION_SECRET ?? '').trim().length >= 32
+      ? (process.env.ADMIN_SESSION_SECRET ?? '').trim()
+      : this.secrets.getSecret(SESSION_SECRET_KEY);
+    if (!secret) {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+
+    const signingInput = `${headerB64}.${payloadB64}`;
+    const expectedSigB64 = base64UrlEncode(crypto.createHmac('sha256', secret).update(signingInput).digest());
+    const a = Buffer.from(sigB64, 'utf8');
+    const b = Buffer.from(expectedSigB64, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+
+    let payload: Partial<SessionPayload>;
+    try {
+      payload = JSON.parse(base64UrlDecode(payloadB64)) as Partial<SessionPayload>;
+    } catch {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const meta = this.getMeta();
+    if (
+      payload.typ !== 'magic' ||
+      typeof payload.jti !== 'string' ||
+      payload.jti.length < 8 ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= nowSec ||
+      payload.ver !== meta.tokenVersion ||
+      payload.sub !== meta.username
+    ) {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+
+    const rawUsed = this.storage.getModuleKv<Record<string, number>>(ADMIN_AUTH_KV_NS, MAGIC_JTI_KV_KEY) ?? {};
+    const usedEntries = Object.entries(rawUsed).filter(([, exp]) => typeof exp === 'number' && exp > nowSec);
+    const usedMap = new Map<string, number>(usedEntries);
+    if (usedMap.has(payload.jti)) {
+      this.recordFailure(ip);
+      return { ok: false, status: 401, error: invalidMsg };
+    }
+    usedMap.set(payload.jti, payload.exp);
+    const trimmedEntries = Array.from(usedMap.entries())
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 500);
+    this.storage.setModuleKv(ADMIN_AUTH_KV_NS, MAGIC_JTI_KV_KEY, Object.fromEntries(trimmedEntries));
+
+    this.clearFailures(ip);
+    return {
+      ok: true,
+      token: this.issueSessionToken(),
+      username: meta.username,
+      mustChangePassword: meta.mustChangePassword,
+    };
+  }
+
   public verifySessionToken(token: string): SessionPayload | null {
     if (!token) return null;
     const parts = token.split('.');
@@ -264,6 +427,7 @@ export class AdminAuthManager {
 
     try {
       const payload = JSON.parse(base64UrlDecode(payloadB64)) as Partial<SessionPayload>;
+      if (payload.typ === 'magic') return null;
       const nowSec = Math.floor(Date.now() / 1000);
       if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
       const meta = this.getMeta();

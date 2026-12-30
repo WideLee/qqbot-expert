@@ -1,7 +1,7 @@
 {
   "name": "qqbot-expert",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "AI-native QQBot full-stack skill, universal SDK, WebUI starter, headless simulator, and community workflow.",
   "license": "MIT",
   "homepage": "https://github.com/WideLee/qqbot-expert#readme",
@@ -39,7 +39,9 @@
     "experts:sync": "node distributions/workbuddy/sync.mjs",
     "dev:starter": "npm run dev -w @qqbot/starter",
     "start:starter": "npm run start -w @qqbot/starter",
+    "admin:link": "npm run admin:link -w @qqbot/starter",
     "admin:reset": "npm run admin:reset -w @qqbot/starter",
+    "sdk:smoke": "node scripts/sdk-live-smoke.mjs",
     "login": "npm run login -w @qqbot/starter",
     "login:chat": "node skills/qqbot-dev/scripts/chat-login.mjs",
     "share:qr": "node skills/qqbot-dev/scripts/share-qr.mjs",

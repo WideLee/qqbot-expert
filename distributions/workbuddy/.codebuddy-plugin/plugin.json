@@ -1,6 +1,6 @@
 {
   "name": "qqbot-dev-expert",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "QQ 机器人全栈开发专家：面向零基础用户与开发者，通过选择题聊清需求并做出带配套管理后台、经过本地仿真验证的 QQ 机器人，支持可插拔插件生态（官方与 GitHub 社区搜索安装、Eject 二次魔改）、以及可选 CloudBase 一键上云。",
   "author": {
     "name": "QQBotExpert"
@@ -25,6 +25,7 @@
     "en": "Build, verify offline, and ship QQBot apps with a matching WebUI console — beginner-friendly, WebSocket locally or Webhook on CloudBase.",
     "zh": "用大白话带你从零做出带管理后台的 QQ 机器人：离线仿真验通再连真群，支持一键上云。"
   },
+  "avatar": "avatars/qqbot-dev-expert.png",
   "categoryId": "02-Engineering",
   "defaultInitPrompt": {
     "zh": "帮我做一个个人记账和灵感收集箱机器人：私聊发「午饭 25」自动记账、发一句想法自动存档，还能在后台看收支汇总和按分类筛选记录",

@@ -55,7 +55,7 @@
 - 群主动消息：需群主在手机 QQ 打开「机器人主动在群聊内发言」。
 - 被动回复窗口：**60 分钟**；单聊每条最多 4 次，群聊每条最多 5 次（机器人开发者为该群群主/管理员时提升至 **50 次**）；支持使用群消息 `msg_id` 私聊回复发送者（需好友关系，共用次数上限）。
 - 单聊流式消息：`/v2/users/{user_openid}/stream_messages`，`suggest_prompt`（自动建议，最多 3 条、每条 ≤20 汉字）**仅可在 `input_state=20` 时携带**。
-- 内嵌按钮（`keyboard`）：最多 5 行 × 5 个按钮，`action.type` 为 `0` 跳转 / `1` 回调（触发 `INTERACTION_CREATE`）/ `2` 指令。
+- 内嵌按钮（`keyboard`）：最多 5 行 × 5 个按钮，`action.type` 为 `0` 跳转 / `1` 回调（触发 `INTERACTION_CREATE`）/ `2` 指令（**须搭配 `msg_type=2` Markdown 发送**，`style` 支持 `0` 灰线框 / `1` 蓝线框 / `3` 白底红字 / `4` 蓝底白字）。
 - 机器人详情 / 分享链接 / 频道：
   - `GET /users/@me`、`GET /users/@me/guilds`、`POST /v2/generate_url_link`
   - `/channels/{id}/messages`、`/dms/{id}/messages`

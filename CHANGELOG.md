@@ -2,6 +2,20 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.2.3] - 2026-12-30
+
+### Added
+- **管理端一次性免密直达链接（Magic Login Link）**：新增 `npm run admin:link`（`cli-admin.ts link`）、`POST /api/auth/magic-login` 及前端 `/#magic=` 自动兑换 7 天 `HttpOnly` Cookie 并清洗地址栏；采用 HMAC-SHA256 签名与一次性 `jti` 持久化防重放（已登录态点击亦会尽力作废 `jti`，严禁直接用作 `Authorization: Bearer`，`PUBLIC_ADMIN_UI=false` 时 403 拦截，`<StrictMode>` 防竞态）。`bot-ctl.mjs` 重启就绪后自动向终端输出新鲜直达链接，避免初始密码被 `bot.log` 吞掉。
+- **多插件事件路由增强与内核统一兜底帮助**：`EventHandleOutcome` 新增 `stopPropagation?: boolean`，`onEvent` 返回 `decision === 'replied'` 默认停止向后续插件冒泡，旁听归档（`recorded`）默认继续派发，`degraded`/`failed` 或显式 `stopPropagation: true` 抑制兜底；`qqbot-plugin.json` 支持可选声明 `commands`、`buttonPrefix`（推荐 `<pluginId>:`）、`helpSummary`，单聊 / 群 `@机器人` 无人响应时由内核按 `c2c`/`group` 作用域聚合统一回复一条帮助指引（未 `@` 的普通群聊保持静默）。
+- **高级交互能力与多插件路由指南**：新增 `skills/qqbot-dev/references/interactive-features.md`，系统整理内嵌按钮（`keyboard` + `replyInteraction` ACK）、`/` 快捷指令面板（`/v2/panels`）、单聊底部自定义菜单（`/v2/menu`）的完整范式与“配置前先向用户确认”硬规则。
+- **真实 QQBot OpenAPI 联调脚本与仿真器全覆盖**：新增 `scripts/sdk-live-smoke.mjs`（`npm run sdk:smoke`），默认只读安全检查，支持 `--test-ws`、`--write --test-formats` 全消息格式实测；`HeadlessSimulator` 升级为状态化 `/v2/menu`、`/v2/panels`、`join_approval_strategy` CRUD 与撤回/频道/私信仿真。
+- **WorkBuddy 专家新二次元头像**：接入 `distributions/workbuddy/avatars/qqbot-dev-expert.png`（`512×512` 无透明底 PNG），并在 `plugin.json` 与 `sync.mjs` 中自动同步。
+
+### Changed & Fixed
+- **`ReplySession` 被动优先与防丢按钮加固**：`anchorFields()` 按 `msg_id` → `event_id` → 主动消息省略多余 `msg_seq`；`ReplySession.text(content, { keyboard })` 检测到 `keyboard` 时自动升级为 `msg_type: 2`（Markdown），防止 QQ 客户端静默隐藏按钮。
+- **脚手架模板与类型对齐官方 2026 文档**：`plugin:scaffold` 内置 `commands` / `buttonPrefix` / `helpSummary`（修复 `${id}` 未插值）与被动优先 `ReplySession` 示范；补齐 `KeyboardButton`（`group_id`、`style: 0|1|3|4`、`action.modal`）与 `TuwenCardContent` 类型，并修复 `sdk-live-smoke.mjs` SQLite 查询列名（`namespace`）与文档示例属性名。
+- 同步更新 `README.md`、`AGENTS.md` 及 Skill 参考文档；全仓版本号与 `User-Agent` 升级至 `QQBotExpert/0.2.3`。
+
 ## [0.2.2] - 2026-12-30
 
 ### Fixed

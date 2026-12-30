@@ -3,7 +3,7 @@ name: qqbot-dev
 description: "Build, test, debug, extend via pluggable plugins, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
   author: QQBotExpert
-  version: "0.2.2"
+  version: "0.2.3"
   standard: "agentskills.io"
   docs_baseline: "2026-12-25"
 ---
@@ -39,6 +39,7 @@ metadata:
 
 - **QQBot 平台能力与避坑手册**：`references/qqbot-2026-api.md`
 - **逐接口参数、限频与事件细节（按需加载）**：`references/api-endpoints-detail.md`
+- **高级交互能力（内嵌按钮 / 快捷指令面板 / 自定义菜单）与插件路由**：`references/interactive-features.md`
 - **实时查官网 Wiki（零依赖脚本）**：`scripts/lookup-wiki.mjs`（仓内 `npm run docs:lookup <关键词>`，支持 `--read` 直读正文）
 - **面向小白的扫码绑定与接入指引**：`references/beginner-onboarding.md`
 - **QQBot 后台浏览器代办规范（一站式操作）**：`references/dashboard-browser-automation.md`
@@ -75,7 +76,7 @@ metadata:
    把零散回答连同用户容易忽略的边界提炼成一屏能看完的产品方案（未讨论到的细枝末节由你填好合理默认建议，严禁念接口名或字段黑话）：
    - **做什么 & 第一版边界**：一句话定位 + 一期先做什么、暂不做什么（Non-Goals）；
    - **谁能用 & 什么场景用**：单聊 / 群聊（仅 `@机器人` 还是全量旁听）、全员可用还是仅群主/管理员、未认证前默认体验范围（管理员本人私聊 + 自己当群主的群）；
-   - **怎么用 & 效果示例**：2–3 组「用户发什么 → 机器人回什么」真实示例，说明回复形态（纯文字/卡片/海报/按钮）与语气风格、输入不对或查不到时的帮助兜底；若有定时推送，说明发送时间与冷群防打扰策略；
+   - **怎么用 & 效果示例**：2–3 组「用户发什么 → 机器人回什么」真实示例，说明回复形态（纯文字/卡片/海报/按钮）与语气风格、输入不对或查不到时的帮助兜底；**指令型机器人/插件主动用选择题问一句是否需要顺手配置 `/` 快捷指令面板、单聊底部自定义菜单或消息内嵌操作按钮**（详见 `references/interactive-features.md`，未经确认不要擅自写入或覆盖）；若有定时推送，说明发送时间与冷群防打扰策略；
    - **数据/智能来源与管理后台**：信息或 AI 从哪来（公开数据源 / 外部模型 Key / 本地规则），后台能看哪些记录统计、能随手改哪些开关与配置；
    - **需要配合什么**：手机 QQ 群开关、外部 API Key、开启全量群消息接第三方 AI 时的群内隐私告知提醒；
    - **运行方式预期**：默认先在本机运行（电脑开着就能在手机 QQ 使用、零服务器费用），跑顺手后随时一键上云 24 小时在线。
@@ -96,8 +97,11 @@ metadata:
   4. **海报渲染**：统一调用 `ctx.poster.renderSvgToPng()`（内置 `@resvg/resvg-js`），不临时乱装 `node-canvas` 或 `puppeteer`。
   5. **严格协议合规**：调用 `@qqbot/sdk` 的 `QQBotClient` 与 `callGracefully()`，通用接口仅重试 `50000000..59999999` 与 `40011027`（流式限流 `50002`/`429` 由 `StreamReplyController` 降速退避）。
   6. **密钥与隐私隔离**：所有 AppSecret 与模型 API Key 仅存 `packages/starter/local/secrets.json`（插件须在 `qqbot-plugin.json` `secrets` 白名单中声明自有键，内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret` 等保留键；外部托管插件目录为根目录 `<root>/local/plugins/`，同样严禁进 Git 或镜像）；开启「获取群内全部消息」并接第三方 LLM 前，提醒群主告知群成员。
-- **机器人交互小 Tips**：
-  - **指令型机器人兜底帮助（不要静默不回，也不要强行误匹配）**：在**单聊**与**群聊 `@机器人`**场景下，用户发了非预期内容（如 `hi`/`你好`、空内容、格式写错或未命中任何指令）时，不要什么都不回（会让用户以为机器人故障），也不要把日常寒暄硬解析成业务参数；统一回复一段简短友好的**帮助指引 + 2–3 个可直接复制的示例**（适合时可附快捷按钮）。反之，在**群聊未 `@` 的全量旁听**场景下，未命中触发规则时保持静默，避免打扰群聊。
+- **机器人交互与多插件路由**：
+  - **高级交互按需启用（先确认再配置）**：内嵌按钮（`keyboard` + `replyInteraction` ACK）、`/` 快捷指令面板（`/v2/panels`）、单聊底部自定义菜单（`/v2/menu`）的完整代码范式与配额限制见 `references/interactive-features.md`。
+  - **多插件路由与统一兜底帮助**：底座按 `priority` 升序执行 `beforeEvent` → `onEvent`；返回 `decision: 'replied'` 默认停止向后冒泡（可用 `stopPropagation` 覆盖），旁听 `recorded` 默认继续派发。插件应在 `qqbot-plugin.json` 中声明 `commands`、`buttonPrefix`（`<pluginId>:`）与 `helpSummary`——未命中时由**内核聚合所有已启用插件的指令统一回复一次帮助指引**（避免多插件兜底打架），且 `commands` 经用户确认后可直接复用同步至 `/` 快捷指令面板。
+  - **回复优先级护栏（被动优先）**：响应用户消息/按钮/进群事件时**一律优先用 `ReplySession` 传 `msgId` / `eventId` 走被动回复**；仅在定时推送、后台触发或 `40034005` 过期降级时才走主动消息并配合 `callGracefully()`。
+  - **指令型机器人兜底帮助（不要静默不回，也不要强行误匹配）**：在**单聊**与**群聊 `@机器人`**场景下，用户发了非预期内容（如 `hi`/`你好`、空内容、格式写错或未命中任何指令）时，不要什么都不回，也不要把日常寒暄硬解析成业务参数；统一回复一段简短友好的**帮助指引 + 2–3 个可直接复制的示例**（多插件场景优先靠 `qqbot-plugin.json` 声明交由内核聚合回复）。反之，在**群聊未 `@` 的全量旁听**场景下，未命中触发规则时保持静默，避免打扰群聊。
 
 ### 阶段 3：强制无头端到端验收（交付前门禁）
 优先运行 `npm run verify`（仓内也可执行 `node skills/qqbot-dev/scripts/verify-project.mjs`，或在项目根目录依次执行）：
@@ -114,7 +118,8 @@ metadata:
 1. **先顺手铺平最后一步**：交付前运行一次 `npm run login:chat -- --check`：
    - 尚未绑定且之前的绑定码已过期（除非用户明确说“今天先不连 QQ”）：先确认机器人进程已启动（`npm run bot:restart -w @qqbot/starter`），再重跑一次 `npm run login:chat`（非阻塞），把当下直接可用的新鲜二维码递到用户面前，避免把过期状态甩给用户让他再催一次；
    - 已经绑定：直接运行 `npm run share:qr`（或复用 `experienceQrPngPath`），把机器人体验二维码与拉群链接放在显眼处，附一句试玩口令；
-   - 如服务尚未启动，顺手拉起（`npm run bot:restart -w @qqbot/starter`）后再给出访问地址。
+   - 如服务尚未启动，顺手拉起（`npm run bot:restart -w @qqbot/starter`）后再给出访问地址；
+   - **管理端一键直达链接（不再丢密码）**：交付后台地址时，直接附上 `npm run bot:restart -w @qqbot/starter` 输出的或运行 `npm run admin:link` 生成的**一次性免密直达链接**（`http://127.0.0.1:3210/#magic=...`，10 分钟内有效，点开自动建立 7 天登录态并清掉地址栏凭证），避免初始密码被后台日志吞掉导致用户被登录页拦住。
 2. **用户视角优先，工程信息轻量透明、不喧宾夺主**：
    - 按 **「马上怎么用 → 做成了什么与后台地址 → 只需点的 1–2 个手机开关」** 组织回复，结尾用一句轻松提示（想改风格、改时间或放到云上 24 小时在线随时说）；
    - 阶段 3 的验证结果与确有影响的底层改动不必一刀切隐藏，默认用 **1 句人话轻描淡写带过**（如“本地已跑通验证，顺手把构建工具升到了安全版本”）；用户本身是开发者或主动追问时，再完整展开技术细节。

@@ -960,6 +960,9 @@ export class BotRuntime {
     }
 
     // 2. Dispatch to plugin onEvent handlers in ascending priority order
+    let replied = false;
+    let stopped = false;
+    let suppressFallbackHelp = false;
     for (const mod of this.modules) {
       const moduleId = mod.id;
       const reg = this.registrations.get(moduleId);
@@ -985,9 +988,22 @@ export class BotRuntime {
             diagnosis: outcome.diagnosis,
             payload: data,
           });
+          if (outcome.decision === 'replied') {
+            replied = true;
+          } else if (outcome.decision === 'degraded' || outcome.decision === 'failed') {
+            suppressFallbackHelp = true;
+          }
+          const shouldStop =
+            outcome.stopPropagation === true ||
+            (outcome.decision === 'replied' && outcome.stopPropagation !== false);
+          if (shouldStop) {
+            stopped = true;
+            break;
+          }
         }
       } catch (err) {
         handled = true;
+        suppressFallbackHelp = true;
         const msg = err instanceof Error ? err.message : String(err);
         this.observability.record({
           category: 'platform',
@@ -1004,6 +1020,64 @@ export class BotRuntime {
         });
       } finally {
         this.activeModuleContextId = null;
+      }
+    }
+
+    // 3. Core unified fallback help for unmatched direct messages / group @mentions
+    if (
+      !replied &&
+      !stopped &&
+      !suppressFallbackHelp &&
+      (eventType === 'C2C_MESSAGE_CREATE' || eventType === 'GROUP_AT_MESSAGE_CREATE') &&
+      (sceneType === 'c2c' || sceneType === 'group') &&
+      sceneId
+    ) {
+      const helpLines: string[] = [];
+      for (const mod of this.modules) {
+        if (!this.isModuleEnabled(mod.id) || this.runtimeLoadErrors.has(mod.id)) continue;
+        const manifest = mod.manifest;
+        if (!manifest) continue;
+        const declaredCmds = manifest.commands ?? [];
+        const matchedCmds = declaredCmds.filter(
+          (c) => !c.scope || c.scope === 'all' || c.scope === sceneType,
+        );
+        if (matchedCmds.length > 0) {
+          for (const c of matchedCmds) {
+            const ex = c.example ? `（示例：${c.example}）` : '';
+            helpLines.push(`• ${c.command}：${c.desc}${ex}`);
+            if (helpLines.length >= 10) break;
+          }
+        } else if (declaredCmds.length === 0 && manifest.helpSummary) {
+          helpLines.push(`• ${manifest.helpSummary}`);
+        }
+        if (helpLines.length >= 10) break;
+      }
+
+      if (helpLines.length > 0) {
+        const helpText = `我暂时没识别出这条指令，试试下面这些功能：\n${helpLines.join('\n')}`;
+        const reply = this.client.createReplySession({
+          scope: sceneType,
+          targetId: sceneId,
+          msgId: typeof currentEvent.data.id === 'string' ? currentEvent.data.id : undefined,
+        });
+        const res = await this.client.callGracefully(() => reply.text(helpText));
+        handled = true;
+        this.observability.record({
+          category: 'platform',
+          eventType,
+          sceneType,
+          sceneId,
+          actorName,
+          summary: res.ok ? '内核统一兜底帮助回复' : '内核统一兜底帮助发送失败',
+          matchedModule: 'core:help',
+          decision: res.ok ? 'replied' : 'degraded',
+          outboundMsgId: res.data?.id,
+          errCode: res.errCode ?? null,
+          traceId: res.traceId,
+          latencyMs: Date.now() - start,
+          diagnosis: res.diagnosis?.userHint,
+          payload: data,
+        });
       }
     }
 

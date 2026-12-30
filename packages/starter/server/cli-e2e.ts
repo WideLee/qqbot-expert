@@ -533,6 +533,236 @@ async function main(): Promise<void> {
     }
   });
 
+  await runCase('core: multi-plugin routing stops on replied, continues on recorded, and aggregates fallback help', async () => {
+    const rtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-routing-e2e-'));
+    const calls: string[] = [];
+    const rt = new BotRuntime({
+      dbPath: path.join(rtDir, 'rt.db'),
+      mediaDir: path.join(rtDir, 'media'),
+      secretsPath: path.join(rtDir, 'secrets.json'),
+      useSimulator: true,
+      modules: [
+        {
+          id: 'recorder',
+          name: 'Recorder',
+          description: 'passive recorder',
+          version: '0.1.0',
+          priority: 10,
+          nav: { path: '/modules/recorder', label: 'Recorder', icon: 'Puzzle' },
+          setup: () => ({
+            onEvent: async (ev) => {
+              if (ev.eventType === 'C2C_MESSAGE_CREATE') {
+                calls.push('recorder');
+                return { decision: 'recorded', summary: 'recorded inbound' };
+              }
+              return null;
+            },
+          }),
+        },
+        {
+          id: 'alpha',
+          name: 'Alpha',
+          description: 'alpha command',
+          version: '0.1.0',
+          priority: 20,
+          nav: { path: '/modules/alpha', label: 'Alpha', icon: 'Puzzle' },
+          manifest: {
+            id: 'alpha',
+            name: 'Alpha',
+            version: '0.1.0',
+            kind: 'feature',
+            description: 'alpha',
+            commands: [{ command: '/alpha', desc: '测试指令 A', example: '/alpha 1', scope: 'all' }],
+            buttonPrefix: 'alpha:',
+            helpSummary: 'A 功能',
+          },
+          setup: (ctx) => ({
+            onEvent: async (ev) => {
+              if (ev.eventType !== 'C2C_MESSAGE_CREATE') return null;
+              calls.push('alpha');
+              if (String(ev.data.content ?? '').trim().startsWith('/alpha')) {
+                const uid = String((ev.data.author as { user_openid?: string })?.user_openid ?? '');
+                const reply = ctx.getClient().createReplySession({
+                  scope: 'c2c',
+                  targetId: uid,
+                  msgId: typeof ev.data.id === 'string' ? ev.data.id : undefined,
+                });
+                const sent = await reply.text('alpha replied');
+                return { decision: 'replied', outboundMsgId: sent.id, summary: 'alpha handled' };
+              }
+              return null;
+            },
+          }),
+        },
+        {
+          id: 'beta',
+          name: 'Beta',
+          description: 'beta command',
+          version: '0.1.0',
+          priority: 30,
+          nav: { path: '/modules/beta', label: 'Beta', icon: 'Puzzle' },
+          manifest: {
+            id: 'beta',
+            name: 'Beta',
+            version: '0.1.0',
+            kind: 'feature',
+            description: 'beta',
+            commands: [{ command: '/beta', desc: '测试指令 B', scope: 'all' }],
+          },
+          setup: (ctx) => ({
+            onEvent: async (ev) => {
+              if (ev.eventType !== 'C2C_MESSAGE_CREATE') return null;
+              calls.push('beta');
+              if (String(ev.data.content ?? '').trim().startsWith('/beta')) {
+                const uid = String((ev.data.author as { user_openid?: string })?.user_openid ?? '');
+                const reply = ctx.getClient().createReplySession({
+                  scope: 'c2c',
+                  targetId: uid,
+                  msgId: typeof ev.data.id === 'string' ? ev.data.id : undefined,
+                });
+                const sent = await reply.text('beta replied');
+                return { decision: 'replied', outboundMsgId: sent.id, summary: 'beta handled' };
+              }
+              return null;
+            },
+          }),
+        },
+      ],
+    });
+    await rt.start({ enableRealTimers: false });
+    try {
+      // 1. /alpha: recorder runs -> alpha replies -> beta skipped
+      calls.length = 0;
+      await rt.simulator.injectC2CMessage({ userOpenid: 'u_route_1', content: '/alpha' });
+      assert.deepEqual(calls, ['recorder', 'alpha']);
+      const alphaOutbound = rt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/users/u_route_1/messages');
+      assert.equal(alphaOutbound.length, 1);
+
+      // 2. Unmatched C2C "你好": all plugins run -> core unified fallback help replies ONCE passively with /alpha and /beta
+      calls.length = 0;
+      const hiMsgId = await rt.simulator.injectC2CMessage({ userOpenid: 'u_route_2', content: '你好' });
+      assert.deepEqual(calls, ['recorder', 'alpha', 'beta']);
+      const helpOutbound = rt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/users/u_route_2/messages');
+      assert.equal(helpOutbound.length, 1);
+      const helpBody = helpOutbound[0].body as { content?: string; msg_id?: string; msg_seq?: number };
+      assert.equal(helpBody.msg_id, hiMsgId);
+      assert.equal(helpBody.msg_seq, 1);
+      assert.ok(String(helpBody.content).includes('/alpha'));
+      assert.ok(String(helpBody.content).includes('/beta'));
+
+      // 3. Un-mentioned GROUP_MESSAGE_CREATE does NOT trigger unified fallback help
+      await rt.simulator.injectGroupMessage({ groupOpenid: 'g_route_silent', memberOpenid: 'm_1', content: 'hello group' });
+      const silentOutbound = rt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/groups/g_route_silent/messages');
+      assert.equal(silentOutbound.length, 0);
+
+      // 4. Explicit stopPropagation: true suppresses fallback help; stopPropagation: false lets propagation continue;
+      //    c2c-only plugin with helpSummary does NOT leak into GROUP_AT_MESSAGE_CREATE fallback help.
+      const edgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-routing-edge-'));
+      const edgeCalls: string[] = [];
+      const edgeRt = new BotRuntime({
+        dbPath: path.join(edgeDir, 'edge.db'),
+        mediaDir: path.join(edgeDir, 'media'),
+        secretsPath: path.join(edgeDir, 'secrets.json'),
+        useSimulator: true,
+        modules: [
+          {
+            id: 'suppressor',
+            name: 'Suppressor',
+            description: 'suppress',
+            version: '0.1.0',
+            priority: 5,
+            nav: { path: '/modules/suppressor', label: 'Suppressor', icon: 'Puzzle' },
+            setup: () => ({
+              onEvent: async (ev) => {
+                if (String(ev.data.content ?? '').trim() === '/mute-fallback') {
+                  edgeCalls.push('suppressor');
+                  return { decision: 'ignored', stopPropagation: true, summary: 'suppressed' };
+                }
+                return null;
+              },
+            }),
+          },
+          {
+            id: 'pass-replier',
+            name: 'PassReplier',
+            description: 'replied with stopPropagation=false',
+            version: '0.1.0',
+            priority: 10,
+            nav: { path: '/modules/pass-replier', label: 'Pass', icon: 'Puzzle' },
+            manifest: {
+              id: 'pass-replier',
+              name: 'PassReplier',
+              version: '0.1.0',
+              kind: 'feature',
+              description: 'c2c only',
+              commands: [{ command: '/only-c2c', desc: '仅单聊指令', scope: 'c2c' }],
+              helpSummary: '单聊专用插件摘要',
+            },
+            setup: () => ({
+              onEvent: async (ev) => {
+                if (String(ev.data.content ?? '').trim() === '/fanout') {
+                  edgeCalls.push('pass-replier');
+                  return { decision: 'replied', stopPropagation: false, summary: 'pass replied' };
+                }
+                return null;
+              },
+            }),
+          },
+          {
+            id: 'downstream',
+            name: 'Downstream',
+            description: 'downstream',
+            version: '0.1.0',
+            priority: 20,
+            nav: { path: '/modules/downstream', label: 'Downstream', icon: 'Puzzle' },
+            manifest: {
+              id: 'downstream',
+              name: 'Downstream',
+              version: '0.1.0',
+              kind: 'feature',
+              description: 'group cmd',
+              commands: [{ command: '/grp', desc: '群指令', scope: 'group' }],
+            },
+            setup: () => ({
+              onEvent: async (ev) => {
+                edgeCalls.push('downstream');
+                if (String(ev.data.content ?? '').trim() === '/fanout') {
+                  return { decision: 'recorded', summary: 'downstream saw fanout' };
+                }
+                return null;
+              },
+            }),
+          },
+        ],
+      });
+      await edgeRt.start({ enableRealTimers: false });
+      try {
+        edgeCalls.length = 0;
+        await edgeRt.simulator.injectC2CMessage({ userOpenid: 'u_edge_1', content: '/mute-fallback' });
+        assert.deepEqual(edgeCalls, ['suppressor']);
+        assert.equal(edgeRt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/users/u_edge_1/messages').length, 0);
+
+        edgeCalls.length = 0;
+        await edgeRt.simulator.injectC2CMessage({ userOpenid: 'u_edge_2', content: '/fanout' });
+        assert.deepEqual(edgeCalls, ['pass-replier', 'downstream']);
+
+        await edgeRt.simulator.injectGroupAtMessage({ groupOpenid: 'g_edge_scope', memberOpenid: 'm_1', content: 'unknown' });
+        const scopeOut = edgeRt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/groups/g_edge_scope/messages');
+        assert.equal(scopeOut.length, 1);
+        const scopeText = String((scopeOut[0].body as { content?: string }).content ?? '');
+        assert.ok(scopeText.includes('/grp'));
+        assert.ok(!scopeText.includes('/only-c2c'));
+        assert.ok(!scopeText.includes('单聊专用插件摘要'));
+      } finally {
+        await edgeRt.stop();
+        fs.rmSync(edgeDir, { recursive: true, force: true });
+      }
+    } finally {
+      await rt.stop();
+      fs.rmSync(rtDir, { recursive: true, force: true });
+    }
+  });
+
   await runCase('core: AstrBot-style admin login, cookie auth, rate limit, password change & logout', async () => {
     const authDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-auth-e2e-'));
     const authRuntime = new BotRuntime({
@@ -628,13 +858,124 @@ async function main(): Promise<void> {
       const extSecrets = new FileSecretStore(path.join(authDir, 'secrets.json'));
       const extAuth = new AdminAuthManager(extStorage, extSecrets);
       const resetCreds = extAuth.resetPassword({ password: 'CliResetPassword99' });
+
+      // 9. One-click Magic Login Link lifecycle: single-use, cookie exchange, bearer rejection, invalidation on password change
+      const magic1 = extAuth.issueMagicLoginToken(300);
+      const magic2 = extAuth.issueMagicLoginToken(300);
       extStorage.close();
+
+      // Magic token cannot be used directly as Authorization Bearer session token
+      const bearerMagic = await fetch(`${authServer.url}/api/overview`, {
+        headers: { Authorization: `Bearer ${magic1.token}` },
+      });
+      assert.equal(bearerMagic.status, 401);
+
+      // Valid magic-login sets HttpOnly cookie & unlocks overview
+      const magicLoginRes = await fetch(`${authServer.url}/api/auth/magic-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.4' },
+        body: JSON.stringify({ token: magic1.token }),
+      });
+      assert.equal(magicLoginRes.status, 200);
+      const magicSetCookie = magicLoginRes.headers.get('set-cookie') ?? '';
+      assert.ok(magicSetCookie.includes('qqbot_session=') && /HttpOnly/i.test(magicSetCookie));
+      const magicCookie = magicSetCookie.split(';')[0];
+
+      // Replay with existing valid session returns 200 alreadyAuthenticated AND burns fresh unused token
+      const magicAlreadyRes = await fetch(`${authServer.url}/api/auth/magic-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: magicCookie, 'X-Forwarded-For': '10.0.0.4' },
+        body: JSON.stringify({ token: magic1.token }),
+      });
+      assert.equal(magicAlreadyRes.status, 200);
+      assert.equal(((await magicAlreadyRes.json()) as { alreadyAuthenticated?: boolean }).alreadyAuthenticated, true);
+
+      const extStorageBurn = new SqliteStorageAdapter(path.join(authDir, 'auth.db'));
+      const extSecretsBurn = new FileSecretStore(path.join(authDir, 'secrets.json'));
+      const extAuthBurn = new AdminAuthManager(extStorageBurn, extSecretsBurn);
+      const magicBurn = extAuthBurn.issueMagicLoginToken(300);
+      extStorageBurn.close();
+      const burnRes = await fetch(`${authServer.url}/api/auth/magic-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: magicCookie, 'X-Forwarded-For': '10.0.0.4' },
+        body: JSON.stringify({ token: magicBurn.token }),
+      });
+      assert.equal(burnRes.status, 200);
+      const burnReplay = await fetch(`${authServer.url}/api/auth/magic-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.7' },
+        body: JSON.stringify({ token: magicBurn.token }),
+      });
+      assert.equal(burnReplay.status, 401);
+
+      // Replay WITHOUT cookie is rejected (single-use enforcement)
+      const magicReplay = await fetch(`${authServer.url}/api/auth/magic-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.5' },
+        body: JSON.stringify({ token: magic1.token }),
+      });
+      assert.equal(magicReplay.status, 401);
+
+      // Changing password invalidates unused magic2
+      const chg2 = await fetch(`${authServer.url}/api/auth/change-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: magicCookie },
+        body: JSON.stringify({ currentPassword: resetCreds.password, newPassword: 'AfterMagicPassword123' }),
+      });
+      assert.equal(chg2.status, 200);
+      const magicAfterReset = await fetch(`${authServer.url}/api/auth/magic-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.6' },
+        body: JSON.stringify({ token: magic2.token }),
+      });
+      assert.equal(magicAfterReset.status, 401);
+
+      // CLI `cli-admin.js link --json` outputs valid magic URL against LOCAL_DIR
+      const cliAdminPath = path.resolve(import.meta.dirname, 'cli-admin.js');
+      const linkOut = execFileSync(
+        process.execPath,
+        [cliAdminPath, 'link', '--base-url', authServer.url, '--json'],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            LOCAL_DIR: authDir,
+            DB_PATH: path.join(authDir, 'auth.db'),
+            SECRETS_PATH: path.join(authDir, 'secrets.json'),
+          },
+        },
+      );
+      const linkJson = JSON.parse(linkOut) as { ok: boolean; url: string; expiresInSec: number };
+      assert.equal(linkJson.ok, true);
+      assert.ok(linkJson.url.startsWith(`${authServer.url}/#magic=`));
+      assert.equal(linkJson.expiresInSec, 600);
+
       const postResetLogin = await fetch(`${authServer.url}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.3' },
-        body: JSON.stringify({ username: resetCreds.username, password: resetCreds.password }),
+        body: JSON.stringify({ username: resetCreds.username, password: 'AfterMagicPassword123' }),
       });
       assert.equal(postResetLogin.status, 200);
+
+      // 10. PUBLIC_ADMIN_UI=false blocks /api/auth/magic-login with 403
+      const prevPublicUi = process.env.PUBLIC_ADMIN_UI;
+      process.env.PUBLIC_ADMIN_UI = 'false';
+      const lockedServer = await listenStarterServer({ runtime: authRuntime, port: 0, host: '127.0.0.1' });
+      try {
+        const blockedMagic = await fetch(`${lockedServer.url}/api/auth/magic-login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: 'dummy.token.sig' }),
+        });
+        assert.equal(blockedMagic.status, 403);
+      } finally {
+        if (prevPublicUi === undefined) {
+          delete process.env.PUBLIC_ADMIN_UI;
+        } else {
+          process.env.PUBLIC_ADMIN_UI = prevPublicUi;
+        }
+        await lockedServer.close();
+      }
     } finally {
       if (prevTrustProxy === undefined) {
         delete process.env.TRUST_PROXY;

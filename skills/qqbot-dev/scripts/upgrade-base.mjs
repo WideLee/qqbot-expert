@@ -63,6 +63,7 @@ const PROJECT_SCRIPTS = [
 ];
 
 const PLUGIN_PACKAGE_SCRIPTS = {
+  'admin:link': 'npm run admin:link -w @qqbot/starter',
   'build:plugins': 'node packages/starter/scripts/build-plugins.mjs',
   'plugin:search': 'node scripts/qqbot/scripts/plugin-cli.mjs search',
   'plugin:audit': 'node scripts/qqbot/scripts/plugin-cli.mjs audit',

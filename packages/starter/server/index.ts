@@ -235,7 +235,7 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
       // Public CloudRun admin protection guard:
       // - When PUBLIC_ADMIN_UI=false: block static WebUI & /api/auth/* with 403.
       //   Only non-auth /api/* carrying valid ADMIN_ACCESS_TOKEN are allowed.
-      // - When UI is enabled and auth is active, expose only /api/auth/{status,login,token-login,logout} publicly;
+      // - When UI is enabled and auth is active, expose only /api/auth/{status,login,magic-login,token-login,logout} publicly;
       //   all other /api/* (including /api/auth/change-password and /api/auth/qr/*) require a valid
       //   HttpOnly session cookie, signed Bearer JWT, or ADMIN_ACCESS_TOKEN.
       const isApiPath = pathname.startsWith('/api/');
@@ -283,6 +283,54 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
           mustChangePassword: authenticated && session ? meta.mustChangePassword : false,
           supportsTokenHeader: Boolean(adminAccessToken),
         });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/magic-login') {
+        if (disableAuth) {
+          sendJson(res, 200, { ok: true, authEnabled: false, username: 'admin', mustChangePassword: false });
+          return;
+        }
+        const existingSession = adminAuth.extractSessionFromRequest(req);
+        if (existingSession) {
+          const body = await readJsonObject(req, 16 * 1024).catch(() => ({} as Record<string, unknown>));
+          adminAuth.tryBurnMagicToken(String(body.token ?? '').trim());
+          const meta = adminAuth.getMeta();
+          sendJson(res, 200, {
+            ok: true,
+            authEnabled: true,
+            alreadyAuthenticated: true,
+            username: existingSession.sub,
+            mustChangePassword: meta.mustChangePassword,
+          });
+          return;
+        }
+        const body = await readJsonObject(req, 16 * 1024);
+        const result = adminAuth.consumeMagicLoginToken(
+          String(body.token ?? '').trim(),
+          getClientIp(req),
+        );
+        if (!result.ok) {
+          sendJson(res, result.status, {
+            ok: false,
+            error: result.error,
+            retryAfterSec: result.retryAfterSec,
+          });
+          return;
+        }
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            authEnabled: true,
+            username: result.username,
+            mustChangePassword: result.mustChangePassword,
+          },
+          {
+            'Set-Cookie': buildSessionCookie(result.token, { secure: isRequestSecure(req) }),
+          },
+        );
         return;
       }
 

@@ -2,7 +2,7 @@ import { USER_AGENT } from './_qqbot-mini.mjs';
 
 const API_V2_HOME = 'https://bot.q.qq.com/wiki/develop/api-v2/';
 const WIKI_ORIGIN = 'https://bot.q.qq.com';
-const UA = USER_AGENT || 'QQBotExpert/0.2.2';
+const UA = USER_AGENT || 'QQBotExpert/0.2.3';
 
 const args = process.argv.slice(2);
 const readFirst = args.includes('--read');

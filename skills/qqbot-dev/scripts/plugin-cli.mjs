@@ -1192,7 +1192,12 @@ function cmdScaffold(rootDir) {
             order: 50,
           },
         ],
-        capabilities: { required: ['C2C_MESSAGE_CREATE'], optional: [] },
+        capabilities: { required: ['C2C_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'], optional: ['INTERACTION_CREATE'] },
+        commands: [
+          { command: `/${id}`, desc: `${id} 示例指令`, example: `/${id} hello`, scope: 'all' },
+        ],
+        buttonPrefix: `${id}:`,
+        helpSummary: `${id} 插件（发送 /${id} 体验）`,
         secrets: [],
         permissions: { fsWrite: false, networkOutbound: false, coreApi: ['storage.module'] },
       },
@@ -1266,27 +1271,95 @@ export function createE2ESuite() {
 
   fs.writeFileSync(
     path.join(targetDir, 'src/index.ts'),
-    `import { createE2ESuite } from './e2e.js';
+    `import type { InteractionEventData } from '@qqbot/sdk';
+import type { BotModule, IncomingBotEvent, ModuleContext } from '@qqbot/starter/types';
+import { createE2ESuite } from './e2e.js';
 
-export const ${camelName}Plugin = {
-  id: '${id}',
-  name: '${id}',
+const PLUGIN_ID = '${id}';
+const COMMAND = '/${id}';
+const BUTTON_PREFIX = '${id}:';
+
+export const ${camelName}Plugin: BotModule = {
+  id: PLUGIN_ID,
+  name: PLUGIN_ID,
   description: 'QQBot plugin: ${id}',
   version: '0.1.0',
-  kind: '${kind}' as const,
+  kind: '${kind}',
   nav: {
     path: '/modules/${id}',
     label: '${id}',
     icon: 'Puzzle',
   },
-  setup() {
+  setup(ctx: ModuleContext) {
     return {
+      async onEvent(event: IncomingBotEvent) {
+        const client = ctx.getClient();
+
+        // 1. 互动按钮回调：按 buttonPrefix 隔离命名空间，先 ACK 再用 event_id 被动回复
+        if (event.eventType === 'INTERACTION_CREATE') {
+          const data = event.data as unknown as InteractionEventData;
+          const buttonData = data.data?.resolved?.button_data ?? '';
+          if (!buttonData.startsWith(BUTTON_PREFIX)) return null;
+
+          if (data.id) {
+            await client.callGracefully(() => client.replyInteraction(data.id!, 0));
+          }
+          const scope = data.group_openid ? 'group' : 'c2c';
+          const targetId = data.group_openid ?? data.user_openid ?? '';
+          if (!targetId) return null;
+
+          const reply = client.createReplySession({ scope, targetId, eventId: data.id });
+          const res = await client.callGracefully(() => reply.text(\`已收到按钮操作：\${buttonData}\`));
+          return {
+            decision: res.ok ? 'replied' : 'degraded',
+            outboundMsgId: res.data?.id,
+            errCode: res.errCode ?? null,
+            traceId: res.traceId,
+            summary: \`处理按钮回调：\${buttonData}\`,
+          };
+        }
+
+        // 2. 指令触发：默认优先走被动 ReplySession（带入站 msg_id）
+        // 提示：无 msg_id/event_id 的主动消息仅用于定时任务、后台通知或 40034005 过期降级，并配合 callGracefully()
+        if (event.eventType !== 'C2C_MESSAGE_CREATE' && event.eventType !== 'GROUP_AT_MESSAGE_CREATE') {
+          return null;
+        }
+        const text = String(event.data.content ?? '').trim();
+        if (text !== COMMAND && !text.startsWith(\`\${COMMAND} \`)) {
+          return null; // 未命中指令时返回 null，交由后续插件或内核统一兜底帮助处理
+        }
+
+        const isGroup = event.eventType === 'GROUP_AT_MESSAGE_CREATE';
+        const author = (event.data.author as { user_openid?: string } | undefined) ?? {};
+        const targetId = isGroup
+          ? String(event.data.group_openid ?? '')
+          : String(author.user_openid ?? event.data.user_openid ?? '');
+        if (!targetId) return null;
+
+        const arg = text.slice(COMMAND.length).trim();
+        const msgId = typeof event.data.id === 'string' ? event.data.id : undefined;
+        const reply = client.createReplySession({
+          scope: isGroup ? 'group' : 'c2c',
+          targetId,
+          msgId,
+        });
+        const res = await client.callGracefully(() =>
+          reply.text(arg ? \`收到 \${COMMAND}：\${arg}\` : \`你好，这是 \${PLUGIN_ID} 插件！发送 \${COMMAND} <内容> 试试。\`),
+        );
+        return {
+          decision: res.ok ? 'replied' : 'degraded',
+          outboundMsgId: res.data?.id,
+          errCode: res.errCode ?? null,
+          traceId: res.traceId,
+          summary: \`响应指令 \${COMMAND}\`,
+        };
+      },
       routes: [
         {
           method: 'GET' as const,
           path: '/ping',
           handler() {
-            return { body: { ok: true, id: '${id}' } };
+            return { body: { ok: true, id: PLUGIN_ID } };
           },
         },
       ],

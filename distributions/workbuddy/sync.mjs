@@ -17,6 +17,9 @@ fs.mkdirSync(outDir, { recursive: true });
 
 fs.cpSync(path.join(wbDir, '.codebuddy-plugin'), path.join(outDir, '.codebuddy-plugin'), { recursive: true });
 fs.cpSync(path.join(wbDir, 'agents'), path.join(outDir, 'agents'), { recursive: true });
+if (fs.existsSync(path.join(wbDir, 'avatars'))) {
+  fs.cpSync(path.join(wbDir, 'avatars'), path.join(outDir, 'avatars'), { recursive: true });
+}
 fs.cpSync(skillSrc, path.join(outDir, 'skills', 'qqbot-dev'), { recursive: true });
 fs.copyFileSync(path.join(wbDir, 'README.md'), path.join(outDir, 'README.md'));
 

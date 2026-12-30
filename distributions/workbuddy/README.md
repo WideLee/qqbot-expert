@@ -12,4 +12,4 @@
 npm run experts:sync
 ```
 
-产物输出到 `distributions/workbuddy/dist/qqbot-dev-expert/`。在 GitHub 打 `v*` Tag 时，Actions 会自动打包 `qqbot-dev-expert-workbuddy.zip` 并挂载到 [GitHub Releases](https://github.com/WideLee/qqbot-expert/releases)。
+产物输出到 `distributions/workbuddy/dist/qqbot-dev-expert/`（同步包含 `.codebuddy-plugin/`、`agents/`、`avatars/qqbot-dev-expert.png` 与 `skills/qqbot-dev/`）。在 GitHub 打 `v*` Tag 时，Actions 会自动打包 `qqbot-dev-expert-workbuddy.zip` 并挂载到 [GitHub Releases](https://github.com/WideLee/qqbot-expert/releases)。

@@ -52,21 +52,26 @@ export class ReplySession {
     return this.seq;
   }
 
-  private anchorFields(): { msg_id?: string; event_id?: string; msg_seq: number } {
-    const seq = this.nextSeq();
-    if (this.msgId) return { msg_id: this.msgId, msg_seq: seq };
-    if (this.eventId) return { event_id: this.eventId, msg_seq: seq };
-    return { msg_seq: seq };
+  private anchorFields(): { msg_id?: string; event_id?: string; msg_seq?: number } {
+    if (this.msgId) return { msg_id: this.msgId, msg_seq: this.nextSeq() };
+    if (this.eventId) return { event_id: this.eventId, msg_seq: this.nextSeq() };
+    return {};
   }
 
+  /**
+   * Sends a text reply. When `opts.keyboard` is provided, automatically upgrades to
+   * `msg_type: 2` (Markdown) because QQ clients silently hide inline keyboards on `msg_type: 0`.
+   */
   public text(
     content: string,
     opts?: { keyboard?: KeyboardPayload; suggest_prompt?: SuggestPrompt[] },
   ): Promise<SendMessageResponse> {
+    if (opts?.keyboard) {
+      return this.markdown(content, opts);
+    }
     const base = {
       msg_type: 0 as const,
       content,
-      keyboard: opts?.keyboard,
       ...this.anchorFields(),
     };
     return this.scope === 'group'

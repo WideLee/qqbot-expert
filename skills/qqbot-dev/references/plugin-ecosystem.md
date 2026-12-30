@@ -68,6 +68,7 @@ npm run plugin:scaffold <id> [--kind feature|middleware|provider|system]
    - `uiSlots` 支持 5 种 `slot`：`nav`（对应 `entry.web` 导出的 `navPages[slot.path]`）、`overview-widget` / `analytics-widget`（对应 `widgets[slot.id]`）、`message-renderer`（对应 `messageRenderers[]`）、`settings-tab`（对应 `settingsTabs[slot.id]`）。
    - `slot.icon` 目前内置映射 16 个 Lucide 图标：`Activity`、`BarChart3`、`Bot`、`CalendarClock`、`Coins`、`FileBarChart2`、`Lightbulb`、`MessageSquare`、`Package`、`Puzzle`、`Shield`、`Sparkles`、`TrendingUp`、`Users`、`Wallet`、`Wrench`（其余名称自动回退 `Puzzle`）。
 4. **E2E 测试挂载方式**：`src/e2e.ts` 需在 `entry.server` 的 `setup()` 返回值里作为 `e2eSuite` 数组暴露，`entry.e2e` 字段仅作清单声明，不会脱离 `setup()` 单独执行。
+5. **指令/按钮声明与统一兜底帮助**：可在 `qqbot-plugin.json` 中声明可选的 `commands`（`[{ command, desc, example?, scope? }]`，经用户确认后可同步复用至 `/` 快捷指令面板）、`buttonPrefix`（推荐 `<pluginId>:` 防止多插件回调串台）和 `helpSummary`。单聊与群 `@机器人` 无人响应时，内核会自动聚合已启用插件的声明统一回复一条帮助指引。
 
 发布到 GitHub 社区的步骤：
 1. 新建公开 GitHub 仓库（如 `qqbot-plugin-<name>`），运行 `npm run plugin:scaffold <id>` 生成标准可移植结构；
@@ -93,6 +94,11 @@ npm run plugin:scaffold <id> [--kind feature|middleware|provider|system]
     { "slot": "nav", "path": "/modules/expense-inbox", "label": "记账与灵感", "icon": "Wallet", "group": "modules" }
   ],
   "capabilities": { "required": ["C2C_MESSAGE_CREATE"], "optional": [] },
+  "commands": [
+    { "command": "账单", "desc": "查看本月支出汇总", "example": "账单", "scope": "c2c" }
+  ],
+  "buttonPrefix": "expense-inbox:",
+  "helpSummary": "个人记账与灵感箱（发「午饭 25」记账）",
   "secrets": [],
   "permissions": { "fsWrite": false, "networkOutbound": false, "coreApi": ["storage.module"] }
 }

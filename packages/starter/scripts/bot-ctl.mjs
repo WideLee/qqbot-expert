@@ -1,12 +1,16 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const cmd = process.argv[2] ?? 'status';
 const starterDir = path.resolve(import.meta.dirname, '..');
-const pidFile = path.join(starterDir, 'local', 'bot.pid');
-const logFile = path.join(starterDir, 'local', 'bot.log');
+const localDir = process.env.LOCAL_DIR ? path.resolve(process.env.LOCAL_DIR) : path.join(starterDir, 'local');
+const pidFile = path.join(localDir, 'bot.pid');
+const logFile = path.join(localDir, 'bot.log');
 const entry = path.join(starterDir, 'dist', 'server', 'main.js');
+const adminCli = path.join(starterDir, 'dist', 'server', 'cli-admin.js');
+const port = Number(process.env.PORT) || 3210;
+const baseUrl = `http://127.0.0.1:${port}`;
 
 function readPid() {
   if (!fs.existsSync(pidFile)) return null;
@@ -21,6 +25,36 @@ function isRunning(pid) {
     return true;
   } catch {
     return false;
+  }
+}
+
+async function waitForHealth(timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(800) });
+      if (res.ok) return true;
+    } catch {
+      // retry until deadline
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+function printMagicLink() {
+  if (process.env.PUBLIC_ADMIN_UI === 'false') return;
+  if (!fs.existsSync(adminCli)) return;
+  try {
+    const out = execFileSync(process.execPath, [adminCli, 'link', '--base-url', baseUrl], {
+      cwd: starterDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: process.env,
+    });
+    if (out.trim()) process.stdout.write(out);
+  } catch {
+    // non-fatal: server is already running
   }
 }
 
@@ -40,10 +74,11 @@ async function stopProcess() {
   console.log(`Stopped bot process (pid=${pid}).`);
 }
 
-function startProcess() {
+async function startProcess() {
   const pid = readPid();
   if (pid && isRunning(pid)) {
     console.log(`Bot already running (pid=${pid}).`);
+    printMagicLink();
     return;
   }
   fs.mkdirSync(path.dirname(pidFile), { recursive: true });
@@ -58,6 +93,13 @@ function startProcess() {
   child.unref();
   fs.writeFileSync(pidFile, String(child.pid), 'utf8');
   console.log(`Started bot process (pid=${child.pid}), logs: ${logFile}`);
+  const healthy = await waitForHealth(5000);
+  if (healthy) {
+    console.log(`Bot health OK: ${baseUrl}/api/health`);
+    printMagicLink();
+  } else {
+    console.log(`Bot process started, still warming up (check logs: ${logFile}; run 'npm run admin:link' once healthy).`);
+  }
 }
 
 if (cmd === 'status') {
@@ -71,7 +113,7 @@ if (cmd === 'status') {
   await stopProcess();
 } else if (cmd === 'restart') {
   await stopProcess();
-  startProcess();
+  await startProcess();
 } else {
   console.error(`Unknown command: ${cmd}. Use status | stop | restart.`);
   process.exit(1);

@@ -128,6 +128,7 @@ function writeCleanStarterFiles(destDir) {
       'ui:check-buttons': 'node packages/starter/scripts/check-button-styles.mjs',
       'dev:starter': 'npm run dev -w @qqbot/starter',
       'start:starter': 'npm run start -w @qqbot/starter',
+      'admin:link': 'npm run admin:link -w @qqbot/starter',
       'admin:reset': 'npm run admin:reset -w @qqbot/starter',
       login: 'npm run login -w @qqbot/starter',
       ...buildOpsScriptEntries(),

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -84,6 +84,7 @@ export const App: React.FC = () => {
   const [communityOpen, setCommunityOpen] = useState(false);
   const [communityNotice, setCommunityNotice] = useState('');
   const [communityBusy, setCommunityBusy] = useState(false);
+  const magicInitRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -125,7 +126,49 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    checkAuthStatus();
+    const rawHash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+    const magicToken = rawHash ? new URLSearchParams(rawHash).get('magic')?.trim() ?? '' : '';
+    if (magicToken && /^[A-Za-z0-9._-]+$/.test(magicToken)) {
+      if (!magicInitRef.current) {
+        magicInitRef.current = true;
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+        void fetch('/api/auth/magic-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: magicToken }),
+        })
+          .then(async (res) => {
+            const data = (await res.json().catch(() => ({}))) as {
+              ok?: boolean;
+              authEnabled?: boolean;
+              error?: string;
+              username?: string;
+              mustChangePassword?: boolean;
+            };
+            if (res.ok && data.ok) {
+              setAuthBlockedMessage('');
+              setAuthEnabled(data.authEnabled !== false);
+              setAuthenticated(true);
+              if (data.username) {
+                setCurrentUser(data.username);
+                setLoginUsername(data.username);
+              }
+              setMustChangePassword(Boolean(data.mustChangePassword));
+              setLoginError('');
+              setAuthChecking(false);
+              return;
+            }
+            setLoginError(data.error || '一键登录链接已失效，请重新生成或输入密码登录。');
+            checkAuthStatus();
+          })
+          .catch(() => {
+            setLoginError('网络异常，请确认本地服务正在运行。');
+            checkAuthStatus();
+          });
+      }
+    } else if (!magicInitRef.current) {
+      checkAuthStatus();
+    }
     const onUnauthorized = () => {
       setAuthenticated(false);
       setLoginPassword('');

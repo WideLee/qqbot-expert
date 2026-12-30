@@ -52,9 +52,15 @@
 - 发送超过 **2 分钟** 不可撤回；机器人为群管理员时可撤回普通成员消息，否则只能撤回自身消息。
 - 常见错误码：`40061001`（参数无效）、`40062003`（无权限）、`40064004`（超 2 分钟）、`40064009`（已被他人撤回）、`40064010`（已被本机器人撤回）、`50065001`（重试）。
 
-### 2.5 互动回调确认 & 内嵌键盘
+### 2.5 互动回调确认、内嵌键盘、图文卡片与引用回复
 - `PUT /interactions/{interaction_id}`：body `{ code: 0 }`（仅 `INTERACTION_CREATE.type` 为 `11` 内嵌按钮 / `12` 快捷菜单回调需 ACK）。
-- `keyboard`：短形式 `{ id }` 或长形式 `{ content: { rows: [{ buttons: [...] }] } }`；最多 **5 行 × 5 按钮**；`button.action.type`：`0` 跳转 URL / `1` 回调（触发 `INTERACTION_CREATE`）/ `2` 填入指令。
+- `keyboard`：短形式 `{ id }` 或长形式 `{ content: { rows: [{ buttons: [...] }] } }`；最多 **5 行 × 5 按钮**；**实机要求搭配 `msg_type: 2`（Markdown）发送**（挂 `msg_type: 0` 可能返回 200 但客户端不展示按钮）。
+  - `button.render_data`：`label`（≤10 字符）、`visited_label`、`style`（`0` 灰线框 / `1` 蓝线框 / `3` 白底红字 / `4` 蓝底白字）。
+  - `button.group_id`：仅 `action.type=1` 有效，同组任一按钮操作后其余按钮置灰。
+  - `button.action`：`type`（`0` 跳转 URL / `1` 回调触发 `INTERACTION_CREATE` / `2` 填入指令）、`enter`（仅单聊生效）、`reply`、`anchor=1`（仅手机单聊 8983+ 唤起选图）、`modal`（`content` ≤40 字无 URL、`confirm_text`/`cancel_text` ≤4 字）。
+- `card`（`msg_type=8` 图文卡片）：`{ type: "tuwen", content: { title(1-50), description(1-200), url(https, <=1024), pic_url(https, <=1024) } }`；实测部分图片源会触发 `50035007`（图片转存失败，建议改用稳定公网图源或 `msg_type=2` + `qqbot-media://`）。
+- `message_reference`：`{ message_id: "<ext_info.ref_idx 或入站 MessageScene.ext 中 msg_idx>" }`。
+- 实测高频额外错误码：`40093003`（群文件超过上限）、`50035007`（图文卡片图片转存失败）、`40012010`（应用无该接口访问权限，如未获内邀的群成员/黑名单接口）。
 
 ---
 

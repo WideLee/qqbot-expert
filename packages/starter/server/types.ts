@@ -282,11 +282,20 @@ export interface ModuleSchedule {
 
 export interface EventHandleOutcome {
   decision: EventDecision;
+  /** Explicitly control propagation to lower-priority plugins. Default: stop when decision === 'replied', continue otherwise. */
+  stopPropagation?: boolean;
   outboundMsgId?: string;
   errCode?: number | null;
   traceId?: string;
   diagnosis?: string;
   summary?: string;
+}
+
+export interface PluginCommandDeclaration {
+  command: string;
+  desc: string;
+  example?: string;
+  scope?: 'c2c' | 'group' | 'all';
 }
 
 export interface IncomingBotEvent {
@@ -357,6 +366,9 @@ export interface PluginManifest {
   requiredCapabilities?: string[];
   optionalCapabilities?: string[];
   businessEvents?: string[];
+  commands?: PluginCommandDeclaration[];
+  buttonPrefix?: string;
+  helpSummary?: string;
   secrets?: string[];
   permissions?: PluginPermissions;
 }

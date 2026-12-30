@@ -10,7 +10,12 @@ import {
   type GroupMemberItem,
   type GroupMessageEventData,
   type InteractionEventData,
+  type JoinApprovalStrategy,
   type MarkdownImageItem,
+  type MenuConfig,
+  type PanelContent,
+  type PanelRecord,
+  type PanelScope,
   type SendC2CMessageRequest,
   type SendGroupMessageRequest,
   type SendStreamMessageRequest,
@@ -88,6 +93,10 @@ export class HeadlessSimulator {
   private pendingChunkedUploads = new Map<string, PendingChunkedUpload>();
   private pendingMarkdownImages = new Map<string, PendingMarkdownImage>();
   private markdownImages = new Map<string, MarkdownImageItem>();
+  private menuConfig: { version: number; menu: { items: unknown[] } } = { version: 0, menu: { items: [] } };
+  private panels = new Map<string, PanelRecord>();
+  private panelTargets = new Map<string, { users: Set<string>; groups: Set<string> }>();
+  private joinStrategies = new Map<string, JoinApprovalStrategy>();
 
   constructor(initialClockMs?: number) {
     this.clock = createVirtualClock(initialClockMs);
@@ -108,6 +117,10 @@ export class HeadlessSimulator {
     this.pendingChunkedUploads.clear();
     this.pendingMarkdownImages.clear();
     this.markdownImages.clear();
+    this.menuConfig = { version: 0, menu: { items: [] } };
+    this.panels.clear();
+    this.panelTargets.clear();
+    this.joinStrategies.clear();
     this.validator.reset();
   }
 
@@ -561,12 +574,172 @@ export class HeadlessSimulator {
         return this.makeResponse(200, resBody, traceId);
       }
 
+      if (method === 'GET' && path === '/users/@me/guilds') {
+        const resBody = [{ id: 'guild_sim_1', name: '测试频道', owner: true, member_count: 12 }];
+        this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, resBody, traceId);
+      }
+
+      if (method === 'POST' && (/^\/channels\/[^/]+\/messages$/.test(path) || /^\/dms\/[^/]+\/messages$/.test(path))) {
+        const resBody = { id: `ch_msg_${randomUUID().slice(0, 8)}`, timestamp: new Date(this.clock.now()).toISOString() };
+        this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, resBody, traceId);
+      }
+
+      if (method === 'DELETE' && /^\/v2\/(groups|users)\/[^/]+\/messages\/[^/]+$/.test(path)) {
+        this.outboundCalls.push({ method, path, body, status: 200, response: {}, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, {}, traceId);
+      }
+
+      if (method === 'GET' && /^\/v2\/groups\/[^/]+\/announces$/.test(path)) {
+        const resBody = { announces: [], next_cursor: '' };
+        this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, resBody, traceId);
+      }
+
+      if (path === '/v2/groups/join_approval_strategy') {
+        if (method === 'GET') {
+          const resBody = { strategies: Array.from(this.joinStrategies.values()) };
+          this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, resBody, traceId);
+        }
+        if (method === 'POST') {
+          const payload = (body as JoinApprovalStrategy) ?? {};
+          const strategyId = payload.strategy_id ?? `strat_${randomUUID().slice(0, 8)}`;
+          const record: JoinApprovalStrategy = { ...payload, strategy_id: strategyId };
+          this.joinStrategies.set(strategyId, record);
+          this.outboundCalls.push({ method, path, body, status: 200, response: record, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, record, traceId);
+        }
+      }
+
+      const joinStratMatch = path.match(/^\/v2\/groups\/join_approval_strategy\/([^/]+)$/);
+      if (joinStratMatch) {
+        const strategyId = decodeURIComponent(joinStratMatch[1]);
+        if (method === 'PATCH') {
+          const existing = this.joinStrategies.get(strategyId);
+          if (!existing) {
+            return this.makeResponse(404, { err_code: 40030044, message: 'strategy not found', trace_id: traceId }, traceId);
+          }
+          const updated: JoinApprovalStrategy = { ...existing, ...(body as Record<string, unknown>), strategy_id: strategyId };
+          this.joinStrategies.set(strategyId, updated);
+          this.outboundCalls.push({ method, path, body, status: 200, response: updated, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, updated, traceId);
+        }
+        if (method === 'DELETE') {
+          this.joinStrategies.delete(strategyId);
+          this.outboundCalls.push({ method, path, body, status: 200, response: {}, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, {}, traceId);
+        }
+      }
+
       if (method === 'GET' && path === '/v2/panels') {
         const scope = url.searchParams.get('scope');
         if (!scope || !['c2c', 'group', 'channel', 'dm'].includes(scope)) {
           return this.makeResponse(400, { err_code: 40030001, message: 'scope is required (c2c|group|channel|dm)', trace_id: traceId }, traceId);
         }
-        const resBody = { records: [], next_cursor: '', is_end: true };
+        const records = Array.from(this.panels.values()).filter((p) => p.scope === scope);
+        const resBody = { records, next_cursor: '', is_end: true };
+        this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, resBody, traceId);
+      }
+
+      if (method === 'POST' && path === '/v2/panels') {
+        const payload = (body ?? {}) as {
+          scope?: PanelScope;
+          target_type?: 'all' | 'specific';
+          user_openids?: string[];
+          group_openids?: string[];
+          panel?: PanelContent;
+        };
+        if (!payload.scope || !['c2c', 'group', 'channel', 'dm'].includes(payload.scope)) {
+          return this.makeResponse(400, { err_code: 40030001, message: 'scope is required', trace_id: traceId }, traceId);
+        }
+        const items = payload.panel?.items ?? [];
+        if (items.length > 20) {
+          return this.makeResponse(400, { err_code: 40030017, message: 'panel.items max 20', trace_id: traceId }, traceId);
+        }
+        const panelId = `panel_${randomUUID().slice(0, 8)}`;
+        const nowIso = new Date(this.clock.now()).toISOString();
+        const record: PanelRecord = {
+          panel_id: panelId,
+          scope: payload.scope,
+          target_type: payload.target_type ?? 'all',
+          panel: { items, remark: payload.panel?.remark, version: 1 },
+          created_at: nowIso,
+          updated_at: nowIso,
+          version: 1,
+        };
+        this.panels.set(panelId, record);
+        this.panelTargets.set(panelId, {
+          users: new Set(payload.user_openids ?? []),
+          groups: new Set(payload.group_openids ?? []),
+        });
+        this.outboundCalls.push({ method, path, body, status: 200, response: record, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, record, traceId);
+      }
+
+      const panelTargetMatch = path.match(/^\/v2\/panels\/([^/]+)\/target$/);
+      if (method === 'PUT' && panelTargetMatch) {
+        const panelId = decodeURIComponent(panelTargetMatch[1]);
+        if (!this.panels.has(panelId)) {
+          return this.makeResponse(404, { err_code: 40030018, message: 'panel not found', trace_id: traceId }, traceId);
+        }
+        const payload = (body ?? {}) as { op?: 'add' | 'del'; user_openids?: string[]; group_openids?: string[] };
+        const t = this.panelTargets.get(panelId) ?? { users: new Set<string>(), groups: new Set<string>() };
+        for (const u of payload.user_openids ?? []) {
+          if (payload.op === 'del') t.users.delete(u);
+          else t.users.add(u);
+        }
+        for (const g of payload.group_openids ?? []) {
+          if (payload.op === 'del') t.groups.delete(g);
+          else t.groups.add(g);
+        }
+        this.panelTargets.set(panelId, t);
+        this.outboundCalls.push({ method, path, body, status: 200, response: {}, traceId, timestampMs: this.clock.now() });
+        return this.makeResponse(200, {}, traceId);
+      }
+
+      const panelItemMatch = path.match(/^\/v2\/panels\/([^/]+)$/);
+      if (panelItemMatch) {
+        const panelId = decodeURIComponent(panelItemMatch[1]);
+        const existing = this.panels.get(panelId);
+        if (method === 'GET') {
+          if (!existing) {
+            return this.makeResponse(404, { err_code: 40030018, message: 'panel not found', trace_id: traceId }, traceId);
+          }
+          this.outboundCalls.push({ method, path, body, status: 200, response: existing, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, existing, traceId);
+        }
+        if (method === 'PUT' || method === 'PATCH') {
+          if (!existing) {
+            return this.makeResponse(404, { err_code: 40030018, message: 'panel not found', trace_id: traceId }, traceId);
+          }
+          const payload = (body ?? {}) as { panel?: PanelContent };
+          const nextVer = (existing.version ?? 1) + 1;
+          const updated: PanelRecord = {
+            ...existing,
+            panel: payload.panel ? { ...payload.panel, version: nextVer } : existing.panel,
+            version: nextVer,
+            updated_at: new Date(this.clock.now()).toISOString(),
+          };
+          this.panels.set(panelId, updated);
+          this.outboundCalls.push({ method, path, body, status: 200, response: updated, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, updated, traceId);
+        }
+        if (method === 'DELETE') {
+          this.panels.delete(panelId);
+          this.panelTargets.delete(panelId);
+          this.outboundCalls.push({ method, path, body, status: 200, response: {}, traceId, timestampMs: this.clock.now() });
+          return this.makeResponse(200, {}, traceId);
+        }
+      }
+
+      if (method === 'GET' && path === '/v2/menu') {
+        const resBody: MenuConfig = {
+          version: this.menuConfig.version,
+          menu: this.menuConfig.menu as { items: MenuConfig['items'] extends Array<infer T> ? T[] : never },
+        };
         this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
         return this.makeResponse(200, resBody, traceId);
       }
@@ -576,7 +749,11 @@ export class HeadlessSimulator {
         if (!menuObj || !Array.isArray(menuObj.items)) {
           return this.makeResponse(400, { err_code: 40030014, message: 'body.menu.items is required', trace_id: traceId }, traceId);
         }
-        const resBody = { version: 1 };
+        if (menuObj.items.length > 10) {
+          return this.makeResponse(400, { err_code: 40030015, message: 'menu.items max 10', trace_id: traceId }, traceId);
+        }
+        this.menuConfig = { version: this.menuConfig.version + 1, menu: { items: menuObj.items } };
+        const resBody = { version: this.menuConfig.version };
         this.outboundCalls.push({ method, path, body, status: 200, response: resBody, traceId, timestampMs: this.clock.now() });
         return this.makeResponse(200, resBody, traceId);
       }

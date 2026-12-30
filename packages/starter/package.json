@@ -19,6 +19,7 @@
     "build:web": "vite build --config web/vite.config.ts",
     "dev": "vite --config web/vite.config.ts",
     "start": "node dist/server/main.js",
+    "admin:link": "node dist/server/cli-admin.js link",
     "admin:reset": "node dist/server/cli-admin.js",
     "login": "node dist/server/cli-login.js",
     "e2e": "node dist/server/cli-e2e.js",

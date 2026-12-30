@@ -182,6 +182,23 @@ export function validatePluginManifest(raw: unknown, dirPath: string): {
     businessEvents: Array.isArray(obj.businessEvents)
       ? obj.businessEvents.filter((x): x is string => typeof x === 'string')
       : undefined,
+    commands: Array.isArray(obj.commands)
+      ? obj.commands
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+          .map((c) => {
+            const command = typeof c.command === 'string' ? c.command.trim() : '';
+            const desc = typeof c.desc === 'string' ? c.desc.trim() : '';
+            if (!command || !desc) return null;
+            const rawScope = typeof c.scope === 'string' ? c.scope.trim() : 'all';
+            const scope: 'c2c' | 'group' | 'all' =
+              rawScope === 'c2c' || rawScope === 'group' ? rawScope : 'all';
+            const example = typeof c.example === 'string' && c.example.trim() ? c.example.trim() : undefined;
+            return { command, desc, example, scope };
+          })
+          .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      : undefined,
+    buttonPrefix: typeof obj.buttonPrefix === 'string' && obj.buttonPrefix.trim() ? obj.buttonPrefix.trim() : undefined,
+    helpSummary: typeof obj.helpSummary === 'string' && obj.helpSummary.trim() ? obj.helpSummary.trim() : undefined,
     secrets,
     permissions:
       obj.permissions && typeof obj.permissions === 'object'

@@ -16,7 +16,7 @@ qqbot-expert/
 ├── skills/
 │   └── qqbot-dev/           # agentskills.io 标准 Skill（含独立扫码、体验码、拉取/升级底座、诊断与提 Issue/分享脚本）
 ├── distributions/
-│   └── workbuddy/           # WorkBuddy 专家包配置与同步脚本
+│   └── workbuddy/           # WorkBuddy 专家包配置、头像与同步脚本
 ├── .github/                 # Issue / Discussion / PR 模板及 CI / Release 自动工作流
 └── docs/                    # 架构设计与 WebUI 设计规范
 ```
@@ -29,7 +29,7 @@ qqbot-expert/
 npx skills add WideLee/qqbot-expert
 ```
 
-这条命令会把跨 Agent 标准 Skill 和内置的干净底座离线模板（约 117 KB）一起装到本机技能目录，**一次安装、全局复用**。
+这条命令会把跨 Agent 标准 Skill 和内置的干净底座离线模板（约 158 KB）一起装到本机技能目录，**一次安装、全局复用**。
 
 接下来只需在任意空文件夹打开支持 Skill 的 AI Agent，用大白话告诉它你想做什么机器人（例如“帮我做一个每天汇总群聊重点并生成海报的机器人”）。Agent 会自动完成：
 - 初始化干净的 Starter 项目底座（优先从 GitHub 拉取最新版，8s 超时连不上则无缝回退内置离线模板）；
@@ -56,10 +56,18 @@ npm run experts:sync
 
 ```bash
 npm run start:starter        # 启动本地控制台（默认监听 127.0.0.1:3210；首次启动自动生成随机初始管理员密码）
-npm run admin:reset          # 重置控制台管理员密码（支持 --username / --password）
+npm run admin:link           # 生成一次性免密直达后台链接（10 分钟有效，点开自动建立 7 天登录态）
+npm run admin:reset          # 重置控制台管理员密码（支持 --username / --password，并附直达链接）
 npm run login:chat           # 对话内扫码一键绑定 QQ 机器人
 npm run login                # 终端 ASCII 二维码扫码绑定
 npm run share:qr             # 获取机器人分享链接并生成体验二维码 PNG
+npm run sdk:smoke            # 真实 QQBot OpenAPI 联调脚本（默认只读，可选 --test-ws / --write --test-formats）
+npm run plugin:search        # 搜索官方仓与 GitHub 社区插件（topic:qqbot-expert-plugin）
+npm run plugin:audit <来源>  # 对插件执行安全扫描与权限体检
+npm run plugin:add <来源>    # 安装官方/社区/本地插件
+npm run plugin:list          # 查看已安装插件与状态
+npm run plugin:eject <id>    # 将托管插件迁入 modules/<id>/ 二次改造或准备上云
+npm run plugin:scaffold <id> # 在 modules/<id>/ 生成符合规范的插件骨架
 npm run docs:lookup <关键词> # 零依赖检索/直读 QQBot 官网文档（加 --read 读正文）
 npm run doctor               # Agent 一键在线/离线诊断（--json / --ticket 平台小助手反馈单）
 npm run report:issue         # 生成脱敏 GitHub Issue 报告（支持超长自动复制剪贴板 / .md 附件 / gh CLI）

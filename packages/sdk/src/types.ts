@@ -355,12 +355,20 @@ export interface JoinApprovalStrategy {
   [key: string]: unknown;
 }
 
+export interface KeyboardButtonModal {
+  content?: string;
+  confirm_text?: string;
+  cancel_text?: string;
+}
+
 export interface KeyboardButton {
   id?: string;
+  group_id?: string;
   render_data: {
     label: string;
     visited_label?: string;
-    style: 0 | 1;
+    /** 0: 灰线框, 1: 蓝线框, 3: 白底红字, 4: 蓝底白字 */
+    style: 0 | 1 | 3 | 4;
   };
   action: {
     type: 0 | 1 | 2;
@@ -374,6 +382,7 @@ export interface KeyboardButton {
     enter?: boolean;
     anchor?: number;
     unsupport_tips?: string;
+    modal?: KeyboardButtonModal;
   };
 }
 
@@ -395,7 +404,16 @@ export interface MediaInfo {
   file_info: string;
 }
 
+export interface TuwenCardContent {
+  title: string;
+  description: string;
+  url: string;
+  pic_url: string;
+}
+
 export interface MessageCard {
+  type?: 'tuwen' | string;
+  content?: TuwenCardContent | Record<string, unknown>;
   [key: string]: unknown;
 }
 
