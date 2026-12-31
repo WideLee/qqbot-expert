@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **QQ 平台侧问题**（持续 `5xx`、`4914`/`4915` 封禁、白名单或权限同步异常） | **QQ机器人开放平台小助手**（QQ：`3889000008`） | `npm run doctor -- --ticket` · <https://bot.q.qq.com/s/uckE84ipNe> |
 | **框架 / SDK / Starter / WebUI / Skill Bug 或改进建议** | **GitHub Issues** | `npm run report:issue` · <https://github.com/WideLee/qqbot-expert/issues/new/choose> |
-| **晒机器人作品、分享可复用插件（带 `qqbot-plugin.json` 与 Topic `qqbot-expert-plugin`）、交流玩法** | **GitHub Discussions（Show & Tell）** | `npm run share:community` · <https://github.com/WideLee/qqbot-expert/discussions> |
+| **晒机器人作品、分享可复用插件（单插件仓打 Topic `qqbot-expert-plugin`，多插件合集仓维护 `registry.json` 并打 Topic `qqbot-expert-registry`）、交流玩法** | **GitHub Discussions（Show & Tell）** | `npm run share:community` · <https://github.com/WideLee/qqbot-expert/discussions> |
 
 > **安全红线**：所有上报内容必须经过脱敏，**绝不包含** `AppSecret`、LLM API Key、`ADMIN_ACCESS_TOKEN`、`local/secrets.json` 或真实群聊正文。
 
@@ -61,15 +61,15 @@ node skills/qqbot-dev/scripts/diagnose.mjs --github-issue --json
 
 ---
 
-## 4. 晒机器人与分享模块（GitHub Discussions）
+## 4. 晒机器人与分享插件（GitHub Discussions）
 
-用户做完好玩的机器人或可复用模块，想分享到社区时，运行：
+用户做完好玩的机器人或可复用插件，想分享到社区时，运行：
 
 ```bash
 # 晒机器人作品
 npm run share:community -- --kind bot --name "我的机器人" --summary "能做什么" --share-url "https://..."
-# 分享可复用业务模块
-npm run share:community -- --kind module --name "群投票管家 (group-poll)" --summary "按钮投票+统计" --repo-url "https://github.com/..." --toggles "仅需 @ 触发"
+# 分享可复用插件（兼容旧参数 --kind module）
+npm run share:community -- --kind plugin --name "群投票管家 (group-poll)" --summary "按钮投票+统计" --repo-url "https://github.com/..." --toggles "仅需 @ 触发"
 ```
 
 脚本会自动脱敏、落盘 `github-discussion-share.md`、控制 URL 长度（超长自动复制剪贴板），并生成预填好 `show-and-tell` 分类的 Discussion 链接。
@@ -90,7 +90,7 @@ npm run share:community -- --kind module --name "群投票管家 (group-poll)" -
   node <skill>/scripts/init-project.mjs --offline --dir ./my-qqbot
   ```
   先尝试从 GitHub 最新 Release（或 `main`）拉取干净的 `packages/sdk` + `packages/starter`（8s 超时），失败则自动回退到 Skill 内置的 `assets/starter-template.tar.gz`；同时自动把 `login:chat`、`doctor`、`report:issue`、`share:qr`、`share:community`、`docs:lookup`、`verify`、`upgrade:base` 与全部 `plugin:*` 命令注入新项目的 `scripts/qqbot/` 与 `package.json`，执行 `npm install`（仅拉取公共三方包），并写入 `.qqbot-base.json`。
-- **老项目安全升级底座（严格保留 `modules/` 与 `local/`，旧版手动接线文件仅在检测到自定义导入时保留）**：
+- **老项目安全升级底座（严格保留 `plugins/`、旧版 `modules/` 与 `local/`，旧版手动接线文件仅在检测到自定义导入时保留）**：
   ```bash
   npm run upgrade:base
   # 或从 Skill 目录调用：

@@ -115,7 +115,7 @@ function writeCleanStarterFiles(destDir) {
     private: true,
     version: '0.1.0',
     type: 'module',
-    workspaces: ['packages/*', 'modules/*'],
+    workspaces: ['packages/*', 'plugins/*'],
     engines: {
       node: '>=22.5.0',
     },
@@ -136,8 +136,8 @@ function writeCleanStarterFiles(destDir) {
   };
   fs.writeFileSync(pkgPath, `${JSON.stringify(cleanPkg, null, 2)}\n`, 'utf8');
 
-  fs.mkdirSync(path.join(destDir, 'modules'), { recursive: true });
-  fs.writeFileSync(path.join(destDir, 'modules/.gitkeep'), '', 'utf8');
+  fs.mkdirSync(path.join(destDir, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(destDir, 'plugins/.gitkeep'), '', 'utf8');
 }
 
 if (fs.existsSync(path.join(targetDir, 'packages/starter')) && !force) {
@@ -204,35 +204,22 @@ try {
     : skillDir;
   copyProjectOpsScripts(targetDir, preferredSkillDir);
 
-  const hasExampleModule = Boolean(withExample && fs.existsSync(path.join(sourceDir, 'modules/group-summary')));
-  if (hasExampleModule) {
-    copyCleanTree(path.join(sourceDir, 'modules/group-summary'), path.join(targetDir, 'modules/group-summary'));
-    const srcPkg = JSON.parse(fs.readFileSync(path.join(sourceDir, 'package.json'), 'utf8'));
-    srcPkg.name = path.basename(targetDir) || 'my-qqbot-app';
-    const cleanedScripts = { ...(srcPkg.scripts ?? {}), ...buildOpsScriptEntries() };
-    delete cleanedScripts['template:pack'];
-    delete cleanedScripts['experts:sync'];
-    delete cleanedScripts['init:project'];
-    srcPkg.scripts = cleanedScripts;
-    fs.writeFileSync(path.join(targetDir, 'package.json'), `${JSON.stringify(srcPkg, null, 2)}\n`, 'utf8');
-  } else {
-    if (withExample) {
-      console.warn('提示：当前模板不包含示例模块 modules/group-summary，已自动初始化为干净底座。');
-    }
-    writeCleanStarterFiles(targetDir);
+  if (withExample) {
+    console.log('提示：官方示例插件（如 group-summary）已独立至 WideLee/qqbot-expert-plugins，初始化后可运行 npm run plugin:add group-summary 安装。');
   }
+  writeCleanStarterFiles(targetDir);
 
   const baseMeta = {
     repo: repoConfig.fullName,
     ref: resolvedRef,
     sourceKind: sourceKindOverride || sourceKind,
-    withExample: hasExampleModule,
+    withExample: false,
     initializedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(targetDir, '.qqbot-base.json'), `${JSON.stringify(baseMeta, null, 2)}\n`, 'utf8');
 
   if (!skipInstall) {
-    console.log('正在安装依赖（npm install，仅拉取公共三方包，无需发布私有 npm）...');
+    console.log('正在安装公共三方依赖（npm install）...');
     execSync('npm install', { cwd: targetDir, stdio: 'inherit' });
   }
 

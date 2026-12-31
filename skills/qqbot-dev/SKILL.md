@@ -1,9 +1,9 @@
 ---
-name: qqbot-dev
+name: "qqbot-dev"
 description: "Build, test, debug, extend via pluggable plugins, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
-  author: QQBotExpert
-  version: "0.2.3"
+  author: "QQBotExpert"
+  version: "0.3.0"
   standard: "agentskills.io"
   docs_baseline: "2026-12-25"
 ---
@@ -55,11 +55,11 @@ metadata:
 ### 阶段 0：项目环境探测与准备
 - 先检查当前工作目录是否已包含 `packages/starter` 与 `packages/sdk`（运行环境要求 **Node.js >= 22.5.0**，内置 `node:sqlite`）：
   - **已有本 Starter 仓库**：首次使用本地开发服务或跑 E2E 前，确认已安装依赖并构建（`npm install && npm run build -w @qqbot/sdk`）。注：`scripts/chat-login.mjs` 与 `scripts/share-qr.mjs` 已零依赖解耦；但**出绑定码前机器人进程必须已启动**（见核心原则 3），空目录请先初始化并启动底座。
-  - **独立空目录（用户只装了本 Skill 或 WorkBuddy 插件）**：向用户确认后直接运行 Skill 自带的零依赖初始化脚本，优先从 GitHub（`WideLee/qqbot-expert`）拉取最新**干净无预设业务模块**的底座（8s 超时），**若连不上 GitHub 会自动无缝回退到 Skill 内置的离线模板 `assets/starter-template.tar.gz`（约 146 KB，不含 `node_modules`/`dist`）**，也可直接加 `--offline`：
+  - **独立空目录（用户只装了本 Skill 或 WorkBuddy 插件）**：向用户确认后直接运行 Skill 自带的零依赖初始化脚本，优先从 GitHub（`WideLee/qqbot-expert`）拉取最新**干净无预设业务模块**的底座（8s 超时），**若连不上 GitHub 会自动无缝回退到 Skill 内置的离线模板 `assets/starter-template.tar.gz`（约 166 KB，不含 `node_modules`/`dist`）**，也可直接加 `--offline`：
     ```bash
     node <skill>/scripts/init-project.mjs --dir <目标目录>
     ```
-    初始化时会自动把 `scripts/qqbot/` 运维脚本与 `npm run login:chat / doctor / report:issue / share:qr / share:community / docs:lookup / verify / upgrade:base` 以及全部 `plugin:*` 命令接进新项目的 `package.json`，并写入 `.qqbot-base.json`；后续底座更新运行 `npm run upgrade:base`（自动备份，严格保留 `modules/` 与 `local/`，旧版手动接线文件仅在检测到自定义导入时才保留）。若用户明确只想搭最小 TS 项目，再退回基于 `references/qqbot-2026-api.md` + `@tencent-connect/qqbot-nodejs` 初始化。
+    初始化时会自动把 `scripts/qqbot/` 运维脚本与 `npm run login:chat / doctor / report:issue / share:qr / share:community / docs:lookup / verify / upgrade:base` 以及全部 `plugin:*` 命令接进新项目的 `package.json`，并写入 `.qqbot-base.json`；后续底座更新运行 `npm run upgrade:base`（自动备份，严格保留 `plugins/`、旧版 `modules/` 与 `local/`，旧版手动接线文件仅在检测到自定义导入时才保留）。若用户明确只想搭最小 TS 项目，再退回基于 `references/qqbot-2026-api.md` + `@tencent-connect/qqbot-nodejs` 初始化。
 
 ### 阶段 1：轻量 Grill-Me 选择题聊需求、提炼产品方案、确认后再开工
 不要拿到一句话就直接建项目写代码，按下面 3 步先和用户对齐：
@@ -81,15 +81,17 @@ metadata:
    - **需要配合什么**：手机 QQ 群开关、外部 API Key、开启全量群消息接第三方 AI 时的群内隐私告知提醒；
    - **运行方式预期**：默认先在本机运行（电脑开着就能在手机 QQ 使用、零服务器费用），跑顺手后随时一键上云 24 小时在线。
 3. **先查现成插件（复用优先）+ 等待确认后再开工（Confirm-Before-Build）**：
-   - 需求清晰后顺手跑一次 `npm run plugin:search <关键词> --json`（搜索官方仓与 GitHub `topic:qqbot-expert-plugin` 社区插件）。若发现高匹配插件，用大白话给用户一道选择题：**A. 直接装现成的（推荐）/ B. 装完顺手按你的想法二次改造（Eject）/ C. 完全从零按方案定制开发**。
+   - 需求清晰后顺手跑一次 `npm run plugin:search -- <关键词> --json`（搜索官方仓 `WideLee/qqbot-expert-plugins` 与社区 `topic:qqbot-expert-plugin` / `topic:qqbot-expert-registry` 仓库）。若发现高匹配插件，用大白话给用户一道选择题：**A. 直接装现成的（推荐）/ B. 装完顺手按你的想法二次改造（Eject）/ C. 完全从零按方案定制开发**。
    - 无论装插件还是从零开发，**方案/权限摘要展示完后停下来等用户拍板**（严禁在同一轮回复里一边贴方案一边直接写代码或装第三方插件，除非用户首句已给出完整细则并明确要求直接动工）。
    - 用户点头确认后再进入阶段 2；此时**先不要出绑定码**，等阶段 2–3 完成构建验证并启动机器人进程后，再按核心原则 3 出码（先启进程、再出码）。
 
 ### 阶段 2：在 Starter 底座里零接线开发或安装/Eject 插件
-- **自动发现，零手动接线**：业务与扩展插件统一放在 `modules/<id>/`（自有源码）或 `local/plugins/<id>/`（托管安装），根目录放置 `qqbot-plugin.json` 即可被前后端（`plugin-loader.ts` + Vite `virtual:qqbot-plugins`）自动发现加载，**不再需要手改 `main.ts` / `cli-e2e.ts` / `registry.tsx` / `Dockerfile`**。
-- **从零开发**：运行 `npm run plugin:scaffold <id>` 一键生成骨架（含 `qqbot-plugin.json`、`src/index.ts`、`src/e2e.ts`、`src/ui/entry.tsx`）。
-- **安装现成插件**：运行 `npm run plugin:add <官方短名 | owner/repo[@ref]>`；社区第三方插件安装前必须先跑安全扫描（`plugin:audit` 或内置门禁），把**来源、新增外部 npm 依赖、权限与风险提示**用大白话给用户确认后再落盘，默认启用 `--ignore-scripts` 与 E2E 试跑门禁（可选询问是否启用 `strict-audit` 严格门禁）。
-- **二次改造或上云**：对托管插件运行 `npm run plugin:eject <id>` 迁至 `modules/<id>/` 后再修改（**CloudRun 正式上云前须先 Eject**，`local/` 永不进镜像）。详见 `references/plugin-ecosystem.md`。
+- **自动发现，零手动接线**：统一使用 `plugins/` 命名（三层优先级：`plugins/<id>/` 自有源码 > `local/plugins/<id>/` 托管安装 > `packages/starter/plugins/<id>/` 内置系统插件；旧版 `modules/` 静默兼容），每个插件根目录放置 `qqbot-plugin.json` 即可被前后端自动发现加载，**不再需要手改 `main.ts` / `cli-e2e.ts` / `registry.tsx` / `Dockerfile`**。
+- **两层元数据与双 Topic**：`registry.json` 是**多插件仓库索引层**（如 `WideLee/qqbot-expert-plugins/registry.json`，社区合集仓打 Topic `qqbot-expert-registry`，搜索时优先单次拉取并按 `repo + subpath` 去重）；`qqbot-plugin.json` 是**单个插件的权威清单层**（社区单插件仓打 Topic `qqbot-expert-plugin`，是运行时加载与安全审计的权威依据）。
+- **重启边界**：启用/停用开关**实时生效，无需重启**；新增安装（`plugin:add`）/ 更新 / 卸载 / Eject 后需运行 `npm run bot:restart -w @qqbot/starter` 重启服务生效。
+- **从零开发**：运行 `npm run plugin:scaffold <id>` 在 `plugins/<id>/` 一键生成骨架（含 `qqbot-plugin.json`、`src/index.ts`、`src/e2e.ts`、`src/ui/entry.tsx`）。
+- **安装现成插件**：运行 `npm run plugin:add <官方短名 | owner/repo[@ref]>`（官方短名自动从 `WideLee/qqbot-expert-plugins` 拉取）；社区第三方插件安装前必须先跑安全扫描（`plugin:audit` 或内置门禁），把**来源、新增外部 npm 依赖、权限与风险提示**用大白话给用户确认后再落盘，默认启用 `--ignore-scripts` 与 E2E 试跑门禁（可选询问是否启用 `strict-audit` 严格门禁）。
+- **二次改造或上云**：对托管插件或内置系统插件运行 `npm run plugin:eject <id>` 迁至 `plugins/<id>/` 后再修改（**CloudRun 正式上云前须先 Eject**，`local/` 永不进镜像）。详见 `references/plugin-ecosystem.md`。
 - 遵循 6 条防翻车工程护栏：
   1. **前端组件复用**：使用 Starter 的 `App*` 组件、`--ds-*` 令牌与 `lucide-react` 图标；禁止 `transition: all` 和手绘 SVG 图标。
   2. **单进程控制**：本地启停走 `npm run bot:status -w @qqbot/starter` / `bot:restart`，禁止重复起多个 Node 进程顶号。

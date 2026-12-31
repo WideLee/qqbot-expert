@@ -12,6 +12,7 @@ import {
 import { MockLlmProvider, OpenAiCompatibleLlmProvider } from './llm.js';
 import { ObservabilityService } from './observability.js';
 import { createResvgPosterRenderer } from './poster.js';
+import { discoverSystemPluginMetas } from './plugin-loader.js';
 import { createScopedSecretStore, FileSecretStore } from './secrets.js';
 import { LocalMediaStore } from './storage/media.js';
 import { normalizeIsoTimestamp, SqliteStorageAdapter } from './storage/sqlite.js';
@@ -36,37 +37,6 @@ import type {
   StorageAdapter,
   SystemPluginInfo,
 } from './types.js';
-
-const BUILTIN_SYSTEM_PLUGINS: Array<Omit<SystemPluginInfo, 'enabled'>> = [
-  {
-    id: 'builtin-analytics',
-    name: '数据统计',
-    description: '消息趋势、用户增长、回复质量与费用统计分析页面。',
-    path: '/analytics',
-    icon: 'BarChart3',
-  },
-  {
-    id: 'builtin-conversations',
-    name: '会话管理',
-    description: '单聊/群聊对话记录、成员列表与资料异步同步页面。',
-    path: '/conversations',
-    icon: 'MessageSquare',
-  },
-  {
-    id: 'builtin-events',
-    name: '事件与追踪',
-    description: '实时平台事件流、处理决策链、错误诊断与 trace_id 追踪。',
-    path: '/events',
-    icon: 'Activity',
-  },
-  {
-    id: 'builtin-schedules',
-    name: '定时任务',
-    description: '各业务模块注册的定时任务总览与手动触发入口。',
-    path: '/schedules',
-    icon: 'CalendarClock',
-  },
-];
 
 function createServiceRegistry(): PluginServiceRegistry {
   const services = new Map<string, unknown>();
@@ -98,6 +68,7 @@ export interface BotRuntimeOptions {
   poster?: PosterRenderer;
   config?: Partial<RuntimeConfig>;
   modules?: BotModule[];
+  systemPlugins?: Array<Omit<SystemPluginInfo, 'enabled'>>;
   failedPlugins?: FailedPluginInfo[];
   useSimulator?: boolean;
 }
@@ -124,6 +95,7 @@ export class BotRuntime {
   private client: QQBotClient;
   private transport: QQBotTransport;
   private modules: BotModule[] = [];
+  private systemPlugins: Array<Omit<SystemPluginInfo, 'enabled'>> = [];
   private failedPlugins: FailedPluginInfo[] = [];
   private registrations = new Map<string, ModuleRegistrationResult>();
   private runtimeLoadErrors = new Map<string, string>();
@@ -185,6 +157,9 @@ export class BotRuntime {
     if (options.failedPlugins) {
       this.failedPlugins = [...options.failedPlugins];
     }
+    this.systemPlugins = options.systemPlugins
+      ? [...options.systemPlugins]
+      : discoverSystemPluginMetas();
   }
 
   public getConfig(): RuntimeConfig {
@@ -204,6 +179,11 @@ export class BotRuntime {
   }
 
   public isModuleEnabled(moduleId: string): boolean {
+    if (this.systemPlugins.some((p) => p.id === moduleId)) {
+      const saved =
+        this.storage.getModuleKv<Record<string, boolean>>('core', 'system_plugin_states') ?? {};
+      return saved[moduleId] === undefined ? true : Boolean(saved[moduleId]);
+    }
     const val = this.storage.getModuleKv<boolean>('core', `module_enabled:${moduleId}`);
     return val === null ? true : Boolean(val);
   }
@@ -211,38 +191,43 @@ export class BotRuntime {
   public setModuleEnabled(moduleId: string, enabled: boolean): MountedModuleInfo | null {
     const mod = this.modules.find((m) => m.id === moduleId);
     if (!mod) return null;
+    if ((mod.kind ?? mod.manifest?.kind ?? 'feature') === 'system') {
+      return null;
+    }
     this.storage.setModuleKv('core', `module_enabled:${moduleId}`, Boolean(enabled));
     return this.getMountedModules().find((m) => m.id === moduleId) ?? null;
   }
 
   public getMountedModules(): MountedModuleInfo[] {
-    const loaded: MountedModuleInfo[] = this.modules.map((m) => {
-      const reg = this.registrations.get(m.id);
-      const loadError = this.runtimeLoadErrors.get(m.id);
-      return {
-        id: m.id,
-        name: m.name,
-        description: m.description,
-        version: m.version,
-        kind: m.kind ?? m.manifest?.kind ?? 'feature',
-        source: m.source ?? 'local',
-        loadState: loadError ? 'error' : 'loaded',
-        loadError,
-        ejected: Boolean(m.ejected),
-        enabled: loadError ? false : this.isModuleEnabled(m.id),
-        scheduleCount: reg?.schedules?.length ?? 0,
-        routeCount: reg?.routes?.length ?? 0,
-        capabilities: m.manifest?.capabilities
-          ? {
-              required: m.manifest.capabilities.required ?? [],
-              optional: m.manifest.capabilities.optional ?? [],
-            }
-          : undefined,
-        permissions: m.manifest?.permissions,
-        secrets: m.manifest?.secrets,
-        nav: m.nav,
-      };
-    });
+    const loaded: MountedModuleInfo[] = this.modules
+      .filter((m) => (m.kind ?? m.manifest?.kind ?? 'feature') !== 'system')
+      .map((m) => {
+        const reg = this.registrations.get(m.id);
+        const loadError = this.runtimeLoadErrors.get(m.id);
+        return {
+          id: m.id,
+          name: m.name,
+          description: m.description,
+          version: m.version,
+          kind: m.kind ?? m.manifest?.kind ?? 'feature',
+          source: m.source ?? 'local',
+          loadState: loadError ? 'error' : 'loaded',
+          loadError,
+          ejected: Boolean(m.ejected),
+          enabled: loadError ? false : this.isModuleEnabled(m.id),
+          scheduleCount: reg?.schedules?.length ?? 0,
+          routeCount: reg?.routes?.length ?? 0,
+          capabilities: m.manifest?.capabilities
+            ? {
+                required: m.manifest.capabilities.required ?? [],
+                optional: m.manifest.capabilities.optional ?? [],
+              }
+            : undefined,
+          permissions: m.manifest?.permissions,
+          secrets: m.manifest?.secrets,
+          nav: m.nav,
+        };
+      });
 
     const failed: MountedModuleInfo[] = this.failedPlugins.map((f) => ({
       id: f.id,
@@ -256,7 +241,7 @@ export class BotRuntime {
       enabled: false,
       scheduleCount: 0,
       routeCount: 0,
-      nav: { path: `/modules/${f.id}`, label: f.name, icon: 'Puzzle' },
+      nav: { path: `/plugins/${f.id}`, label: f.name, icon: 'Puzzle' },
     }));
 
     return [...loaded, ...failed];
@@ -268,14 +253,14 @@ export class BotRuntime {
         'core',
         'system_plugin_states',
       ) ?? {};
-    return BUILTIN_SYSTEM_PLUGINS.map((meta) => ({
+    return this.systemPlugins.map((meta) => ({
       ...meta,
       enabled: saved[meta.id] === undefined ? true : Boolean(saved[meta.id]),
     }));
   }
 
   public setSystemPluginEnabled(id: string, enabled: boolean): SystemPluginInfo | null {
-    const target = BUILTIN_SYSTEM_PLUGINS.find((p) => p.id === id);
+    const target = this.systemPlugins.find((p) => p.id === id);
     if (!target) return null;
     const saved =
       this.storage.getModuleKv<Record<string, boolean>>('core', 'system_plugin_states') ?? {};

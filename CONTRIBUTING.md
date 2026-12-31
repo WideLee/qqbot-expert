@@ -33,10 +33,10 @@ npm run report:issue
   ```
 - 文档规范：YAML frontmatter 字符串使用双引号；不要引入与平台无关的私有路径或硬编码密钥。
 
-### 2. 贡献可复用业务模块（`modules/<id>/`）
-- 模块保持独立目录、独立命名空间（使用 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`），不要污染 `packages/starter` 内核。
+### 2. 贡献可复用业务插件（`plugins/<id>/`）
+- 插件保持独立目录、独立命名空间（使用 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`），不要污染 `packages/starter` 内核；官方精选插件统一在独立仓库 [`WideLee/qqbot-expert-plugins`](https://github.com/WideLee/qqbot-expert-plugins) 迭代。
 - 若涉及 UI，请复用 `App*` 组件、`--ds-*` 语义色令牌与 `lucide-react` 图标，不手绘 SVG、不写硬编码 hex 色值、不使用 `transition: all`。
-- 完成后也可以到 GitHub Discussions 的 **Show & Tell** 分类用 `分享我做的业务模块` 模板发帖。
+- 完成后可为自己的 GitHub 单插件仓打上 Topic `qqbot-expert-plugin`（或多插件合集仓维护根目录 `registry.json` 并打上 Topic `qqbot-expert-registry`），也可到 GitHub Discussions 的 **Show & Tell** 分类发帖分享。
 
 ### 3. 让你的 AI Agent 帮你提 PR（推荐）
 你可以直接把下面这段话发给正在使用本仓库的 Agent：

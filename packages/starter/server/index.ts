@@ -43,8 +43,17 @@ const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 function isLocalLoopbackRequest(req: http.IncomingMessage): boolean {
   const remote = req.socket.remoteAddress ?? '';
   const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
-  const isPublicMode = process.env.PUBLIC_ADMIN_UI === 'true';
-  const hasProxyHeader = Boolean(req.headers['x-forwarded-for'] || req.headers['x-real-ip']);
+  const isPublicMode =
+    process.env.PUBLIC_ADMIN_UI === 'true' ||
+    (process.env.HOST === '0.0.0.0' && process.env.PUBLIC_ADMIN_UI !== 'false');
+  const hasProxyHeader = Boolean(
+    req.headers['x-forwarded-for'] ||
+      req.headers['x-real-ip'] ||
+      req.headers['forwarded'] ||
+      req.headers['x-forwarded-host'] ||
+      req.headers['x-cloudbase-context'] ||
+      req.headers['cf-connecting-ip'],
+  );
   return isLoopback && !isPublicMode && !hasProxyHeader;
 }
 
@@ -797,7 +806,7 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
         return;
       }
 
-      if (method === 'GET' && pathname === '/api/modules') {
+      if (method === 'GET' && (pathname === '/api/plugins' || pathname === '/api/modules')) {
         sendJson(res, 200, {
           items: runtime.getMountedModules(),
           systemPlugins: runtime.listSystemPlugins(),
@@ -827,9 +836,8 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
           return;
         }
         try {
-          const cliArgs = [cliPath, 'search'];
-          if (q) cliArgs.push(q);
-          cliArgs.push('--json');
+          const cliArgs = [cliPath, 'search', '--json'];
+          if (q) cliArgs.push(`--query=${q}`);
           const { stdout } = await execFileAsync(process.execPath, cliArgs, {
             cwd: rootDir,
             timeout: 15_000,
@@ -851,7 +859,7 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
         if (!isLocalLoopbackRequest(req)) {
           sendJson(res, 403, {
             ok: false,
-            error: '为保障云端安全，仅本地工作台（127.0.0.1）支持直接安装插件；正式环境请先在本地 Eject 至 modules/ 后再部署。',
+            error: '为保障云端安全，仅本地工作台（127.0.0.1）支持直接安装插件；正式环境请先在本地 Eject 至 plugins/ 后再部署。',
           });
           return;
         }
@@ -923,6 +931,16 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
           const result = JSON.parse(stdout || '{"ok":true}') as Record<string, unknown>;
           sendJson(res, result.ok === false ? 400 : 200, result);
         } catch (err) {
+          const stdout = (err as { stdout?: string })?.stdout;
+          if (stdout) {
+            try {
+              const parsed = JSON.parse(stdout) as Record<string, unknown>;
+              sendJson(res, 400, parsed);
+              return;
+            } catch {
+              // fallback below
+            }
+          }
           sendJson(res, 400, {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
@@ -931,20 +949,20 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
         return;
       }
 
-      const toggleMatch = pathname.match(/^\/api\/modules\/([^/]+)\/toggle$/);
+      const toggleMatch = pathname.match(/^\/api\/(?:plugins|modules)\/([^/]+)\/toggle$/);
       if (method === 'PUT' && toggleMatch) {
         const moduleId = safeDecode(toggleMatch[1]);
         const body = await readJsonObject(req, 16 * 1024);
         const updated = runtime.setModuleEnabled(moduleId, Boolean(body.enabled));
         if (!updated) {
-          sendJson(res, 404, { error: `Module not found: ${moduleId}` });
+          sendJson(res, 404, { error: `Plugin not found: ${moduleId}` });
           return;
         }
         sendJson(res, 200, { ok: true, module: updated });
         return;
       }
 
-      const exportMatch = pathname.match(/^\/api\/modules\/([^/]+)\/export$/);
+      const exportMatch = pathname.match(/^\/api\/(?:plugins|modules)\/([^/]+)\/export$/);
       if (method === 'GET' && exportMatch) {
         const moduleId = safeDecode(exportMatch[1]);
         if (!PLUGIN_ID_RE.test(moduleId)) {
@@ -952,20 +970,33 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
           return;
         }
         const mod = runtime.getMountedModules().find((m) => m.id === moduleId);
-        if (!mod) {
-          sendJson(res, 404, { error: `Module not found: ${moduleId}` });
+        const sysMod = !mod ? runtime.listSystemPlugins().find((p) => p.id === moduleId) : undefined;
+        if (!mod && !sysMod) {
+          sendJson(res, 404, { error: `Plugin not found: ${moduleId}` });
           return;
         }
         const rootDir = findWorkspaceRoot();
-        const ownedDir = path.join(rootDir, 'modules', moduleId);
-        const managedDir = path.join(rootDir, 'local/plugins', moduleId);
-        const modDir = fs.existsSync(ownedDir) ? ownedDir : managedDir;
-        let manifest: Record<string, unknown> = {
-          id: mod.id,
-          name: mod.name,
-          version: mod.version,
-          description: mod.description,
-        };
+        const candidateDirs = [
+          path.join(rootDir, 'plugins', moduleId),
+          path.join(rootDir, 'modules', moduleId),
+          path.join(rootDir, 'local/plugins', moduleId),
+          path.join(rootDir, 'packages/starter/plugins', moduleId),
+        ];
+        const modDir = candidateDirs.find((d) => fs.existsSync(d)) ?? candidateDirs[0];
+        let manifest: Record<string, unknown> = mod
+          ? {
+              id: mod.id,
+              name: mod.name,
+              version: mod.version,
+              description: mod.description,
+            }
+          : {
+              id: sysMod!.id,
+              name: sysMod!.name,
+              version: '0.1.0',
+              kind: 'system',
+              description: sysMod!.description,
+            };
         const files: string[] = [];
         if (fs.existsSync(modDir)) {
           const manifestFile = fs.existsSync(path.join(modDir, 'qqbot-plugin.json'))
@@ -992,6 +1023,7 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
               ) {
                 continue;
               }
+              if (entry.isSymbolicLink()) continue;
               const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
               if (entry.isDirectory()) collect(path.join(dir, entry.name), nextRel);
               else files.push(nextRel);
@@ -1074,8 +1106,8 @@ export async function createStarterServer(options: CreateStarterServerOptions): 
         return;
       }
 
-      // Module routes: /api/modules/:moduleId/...
-      const moduleMatch = pathname.match(/^\/api\/modules\/([^/]+)(\/.*)?$/);
+      // Plugin custom routes: /api/plugins/:pluginId/... (and legacy /api/modules/:moduleId/...)
+      const moduleMatch = pathname.match(/^\/api\/(?:plugins|modules)\/([^/]+)(\/.*)?$/);
       if (moduleMatch) {
         const moduleId = safeDecode(moduleMatch[1]);
         const subPath = moduleMatch[2] || '/';

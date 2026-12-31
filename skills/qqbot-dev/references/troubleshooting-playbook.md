@@ -48,7 +48,7 @@ npm run doctor -- --json
 查看 `recentIssues` 与 `eventCounts` 中的 `decision`、`errCode`、`diagnosis`：
 - **`decision = ignored`**：
   - 模块被停用（检查 `runtime.mountedModules[].enabled`）；
-  - 消息未命中关键词/指令（检查对应插件触发规则，如 `modules/<id>/src/index.ts` 或 `local/plugins/<id>/src/index.ts`）。
+  - 消息未命中关键词/指令（检查对应插件触发规则，如 `plugins/<id>/src/index.ts` 或 `local/plugins/<id>/src/index.ts`）。
 - **`decision = degraded`（柔性降级，多为权限/窗口限制）**：
   - `40034105`：群主动发言开关未打开 → 让群主在手机 QQ 群资料卡打开「机器人主动在群聊内发言」；
   - `40054013`：用户关闭了接收主动消息 → 不重试，改用被动回复；

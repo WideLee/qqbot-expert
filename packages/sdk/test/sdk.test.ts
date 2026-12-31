@@ -673,7 +673,7 @@ describe('@qqbot/sdk', () => {
   });
 
   it(`sends unified ${DEFAULT_USER_AGENT} User-Agent on HTTP, QR bind, download, and WebSocket`, async () => {
-    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.2.3');
+    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.3.0');
     const seenUa: Array<{ url: string; ua: string | undefined }> = [];
     const mockFetch = async (url: string, init?: { headers?: Record<string, string> }) => {
       seenUa.push({ url, ua: init?.headers?.['User-Agent'] });

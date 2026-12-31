@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AdminAuthManager } from './admin-auth.js';
-import { findWorkspaceRoot, loadDiscoveredPlugins } from './plugin-loader.js';
+import { discoverPluginDirs, findWorkspaceRoot, loadDiscoveredPlugins, validatePluginManifest } from './plugin-loader.js';
 import { BotRuntime } from './runtime.js';
 import { listenStarterServer } from './index.js';
 import { createScopedSecretStore, FileSecretStore } from './secrets.js';
@@ -20,6 +20,21 @@ async function main(): Promise<void> {
 
   const onlyPlugin = (process.env.QQBOT_E2E_PLUGIN ?? '').trim();
   const loaded = await loadDiscoveredPlugins();
+  if (onlyPlugin) {
+    const failedHit = loaded.failed.find((f) => f.id === onlyPlugin);
+    if (failedHit) {
+      console.error(`FAIL  ${onlyPlugin}: plugin failed to load: ${failedHit.error}`);
+      process.exitCode = 1;
+      return;
+    }
+    const discoveredHit = loaded.discovered.find((d) => d.id === onlyPlugin);
+    const loadedMod = loaded.modules.find((m) => m.id === onlyPlugin);
+    if (discoveredHit?.manifest.entry?.server && !loadedMod) {
+      console.error(`FAIL  ${onlyPlugin}: declared server entry ${discoveredHit.manifest.entry.server} was not loaded`);
+      process.exitCode = 1;
+      return;
+    }
+  }
   const modules = onlyPlugin ? loaded.modules.filter((m) => m.id === onlyPlugin) : loaded.modules;
   const runtime = new BotRuntime({
     dbPath,
@@ -31,6 +46,15 @@ async function main(): Promise<void> {
   });
 
   await runtime.start({ enableRealTimers: false });
+  if (onlyPlugin) {
+    const errored = runtime.getMountedModules().find((m) => m.id === onlyPlugin && m.loadState === 'error');
+    if (errored) {
+      console.error(`FAIL  ${onlyPlugin}: runtime setup failed: ${errored.loadError || 'unknown error'}`);
+      await runtime.stop();
+      process.exitCode = 1;
+      return;
+    }
+  }
   const started = await listenStarterServer({ runtime, port: 0, host: '127.0.0.1', disableAuth: true });
 
   let passed = 0;
@@ -212,10 +236,40 @@ async function main(): Promise<void> {
     });
 
     await runCase('core: system plugin toggles persist and PUBLIC_ADMIN_UI blocks remote plugin install', async () => {
+      const apiPluginsRes = await fetch(`${started.url}/api/plugins`);
+      assert.equal(apiPluginsRes.status, 200);
+      const apiPluginsJson = (await apiPluginsRes.json()) as {
+        systemPlugins: Array<{ id: string; source?: string }>;
+      };
+      const expectedBuiltins = ['builtin-analytics', 'builtin-conversations', 'builtin-events', 'builtin-schedules'];
+      for (const bid of expectedBuiltins) {
+        const hit = apiPluginsJson.systemPlugins.find((sp) => sp.id === bid);
+        assert.ok(hit, `Expected built-in system plugin ${bid} to exist`);
+        assert.equal(hit.source, 'builtin');
+      }
       const mRes = await fetch(`${started.url}/api/modules`);
       assert.equal(mRes.status, 200);
       const mJson = (await mRes.json()) as { items: unknown[]; systemPlugins: Array<{ id: string; enabled: boolean }> };
-      assert.equal(mJson.systemPlugins.length, 4);
+      for (const bid of expectedBuiltins) {
+        assert.ok(mJson.systemPlugins.some((sp) => sp.id === bid));
+      }
+
+      // Built-in system plugin export must respond 200 with manifest & files
+      const expRes = await fetch(`${started.url}/api/plugins/builtin-analytics/export`);
+      assert.equal(expRes.status, 200);
+      const expJson = (await expRes.json()) as { manifest: { id: string }; files: string[] };
+      assert.equal(expJson.manifest.id, 'builtin-analytics');
+      assert.ok(expJson.files.includes('qqbot-plugin.json'), 'Expected qqbot-plugin.json in builtin export files');
+
+      // Search flag injection must return valid JSON safely (not switch --dir or hijack --official)
+      const injSearchRes = await fetch(`${started.url}/api/plugins/search?q=--dir%3D%2Ftmp`);
+      assert.equal(injSearchRes.status, 200);
+      const injSearchJson = (await injSearchRes.json()) as { items: unknown[] };
+      assert.ok(Array.isArray(injSearchJson.items));
+      const injOfficialFlagRes = await fetch(`${started.url}/api/plugins/search?q=--official`);
+      assert.equal(injOfficialFlagRes.status, 200);
+      const injOfficialFlagJson = (await injOfficialFlagRes.json()) as { items: Array<{ id: string }> };
+      assert.equal(injOfficialFlagJson.items.length, 0, 'Expected q=--official to be treated as query text, not flag');
 
       const offRes = await fetch(`${started.url}/api/plugins/system/builtin-analytics/toggle`, {
         method: 'PUT',
@@ -310,16 +364,16 @@ async function main(): Promise<void> {
       const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-plugin-cli-'));
       try {
         fs.mkdirSync(path.join(wsDir, 'packages/starter'), { recursive: true });
-        fs.mkdirSync(path.join(wsDir, 'modules'), { recursive: true });
+        fs.mkdirSync(path.join(wsDir, 'plugins'), { recursive: true });
         fs.writeFileSync(path.join(wsDir, 'package.json'), JSON.stringify({ name: 'test-ws', private: true }));
 
-        // 1. Scaffold valid plugin
+        // 1. Scaffold valid plugin into unified plugins/ dir
         execFileSync(process.execPath, [cliPath, 'scaffold', 'demo-tool', '--dir', wsDir, '--json'], { encoding: 'utf8' });
-        assert.ok(fs.existsSync(path.join(wsDir, 'modules/demo-tool/qqbot-plugin.json')));
+        assert.ok(fs.existsSync(path.join(wsDir, 'plugins/demo-tool/qqbot-plugin.json')));
 
         // 2. Move into separate source dir and install into local/plugins via `add`
         const srcPlugin = path.join(wsDir, 'ext-demo-tool');
-        fs.renameSync(path.join(wsDir, 'modules/demo-tool'), srcPlugin);
+        fs.renameSync(path.join(wsDir, 'plugins/demo-tool'), srcPlugin);
 
         const addOut = execFileSync(
           process.execPath,
@@ -335,14 +389,43 @@ async function main(): Promise<void> {
         assert.equal(listJson.items[0].id, 'demo-tool');
         assert.equal(listJson.items[0].ejected, false);
 
-        // 4. Eject moves to modules/demo-tool and marks lockfile ejected=true
+        // 4. Eject moves to plugins/demo-tool and marks lockfile ejected=true
         execFileSync(process.execPath, [cliPath, 'eject', 'demo-tool', '--dir', wsDir, '--skip-build', '--json'], { encoding: 'utf8' });
-        assert.ok(fs.existsSync(path.join(wsDir, 'modules/demo-tool/qqbot-plugin.json')));
+        assert.ok(fs.existsSync(path.join(wsDir, 'plugins/demo-tool/qqbot-plugin.json')));
         assert.ok(!fs.existsSync(path.join(wsDir, 'local/plugins/demo-tool')));
         const lockJson = JSON.parse(fs.readFileSync(path.join(wsDir, 'local/plugins.lock.json'), 'utf8')) as {
-          plugins: Record<string, { ejected: boolean }>;
+          plugins: Record<string, { ejected: boolean; ejectedTo?: string }>;
         };
         assert.equal(lockJson.plugins['demo-tool'].ejected, true);
+        assert.equal(lockJson.plugins['demo-tool'].ejectedTo, 'plugins/demo-tool');
+
+        // 4b. Built-in system plugin Eject copies from packages/starter/plugins/ to plugins/ and overrides builtin
+        fs.mkdirSync(path.join(wsDir, 'packages/starter/plugins/builtin-analytics'), { recursive: true });
+        fs.writeFileSync(
+          path.join(wsDir, 'packages/starter/plugins/builtin-analytics/qqbot-plugin.json'),
+          JSON.stringify({ id: 'builtin-analytics', name: '数据统计', version: '0.3.0', kind: 'system' }),
+        );
+        execFileSync(process.execPath, [cliPath, 'eject', 'builtin-analytics', '--dir', wsDir, '--skip-build', '--json'], { encoding: 'utf8' });
+        assert.ok(fs.existsSync(path.join(wsDir, 'plugins/builtin-analytics/qqbot-plugin.json')));
+        assert.ok(fs.existsSync(path.join(wsDir, 'packages/starter/plugins/builtin-analytics/qqbot-plugin.json')));
+
+        // 4c. 3-layer precedence: plugins/ > legacy modules/ > local/plugins/ > packages/starter/plugins/
+        fs.mkdirSync(path.join(wsDir, 'modules/legacy-only'), { recursive: true });
+        fs.writeFileSync(
+          path.join(wsDir, 'modules/legacy-only/qqbot-plugin.json'),
+          JSON.stringify({ id: 'legacy-only', name: 'Legacy Only', version: '0.1.0', kind: 'feature' }),
+        );
+        fs.mkdirSync(path.join(wsDir, 'modules/demo-tool'), { recursive: true });
+        fs.writeFileSync(
+          path.join(wsDir, 'modules/demo-tool/qqbot-plugin.json'),
+          JSON.stringify({ id: 'demo-tool', name: 'Old Shadow', version: '0.0.1', kind: 'feature' }),
+        );
+        const disc = discoverPluginDirs(wsDir).discovered;
+        assert.ok(disc.some((d) => d.id === 'legacy-only'), 'Expected legacy modules/ plugin to be discovered');
+        const resolvedDemo = disc.find((d) => d.id === 'demo-tool');
+        assert.ok(resolvedDemo && resolvedDemo.dirPath.endsWith(path.join('plugins', 'demo-tool')));
+        const resolvedBuiltin = disc.find((d) => d.id === 'builtin-analytics');
+        assert.ok(resolvedBuiltin && resolvedBuiltin.ejected === true && resolvedBuiltin.source === 'builtin');
 
         // 5. Malicious plugin declaring qqbot_app_secret & postinstall is blocked by audit
         const evilDir = path.join(wsDir, 'evil-plugin');
@@ -413,7 +496,7 @@ async function main(): Promise<void> {
         // 6. Install + remove managed second plugin cleanly
         execFileSync(process.execPath, [cliPath, 'scaffold', 'temp-rm', '--dir', wsDir, '--json'], { encoding: 'utf8' });
         const rmSrc = path.join(wsDir, 'ext-temp-rm');
-        fs.renameSync(path.join(wsDir, 'modules/temp-rm'), rmSrc);
+        fs.renameSync(path.join(wsDir, 'plugins/temp-rm'), rmSrc);
         execFileSync(
           process.execPath,
           [cliPath, 'add', rmSrc, '--dir', wsDir, '--skip-build', '--skip-e2e', '--yes', '--json'],
@@ -421,8 +504,248 @@ async function main(): Promise<void> {
         );
         execFileSync(process.execPath, [cliPath, 'remove', 'temp-rm', '--dir', wsDir, '--skip-build', '--json'], { encoding: 'utf8' });
         assert.ok(!fs.existsSync(path.join(wsDir, 'local/plugins/temp-rm')));
+
+        // 7. Malicious npm dep arg injection blocked by audit
+        const depEvilDir = path.join(wsDir, 'dep-evil-plugin');
+        fs.mkdirSync(depEvilDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(depEvilDir, 'qqbot-plugin.json'),
+          JSON.stringify({ id: 'dep-evil', name: 'Dep Evil', version: '0.1.0', kind: 'feature' }),
+        );
+        fs.writeFileSync(
+          path.join(depEvilDir, 'package.json'),
+          JSON.stringify({
+            name: 'dep-evil',
+            dependencies: {
+              '--ignore-scripts=false': '1.0.0',
+              lodash: 'file:../evil',
+            },
+          }),
+        );
+        let depAuditBlocked = false;
+        try {
+          execFileSync(process.execPath, [cliPath, 'audit', depEvilDir, '--dir', wsDir, '--json'], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          depAuditBlocked = true;
+          const report = JSON.parse(String((err as { stdout?: string }).stdout ?? '{}')) as { blockers: string[] };
+          assert.ok(report.blockers.some((b) => b.includes('--ignore-scripts=false')));
+          assert.ok(report.blockers.some((b) => b.includes('file:../evil')));
+        }
+        assert.equal(depAuditBlocked, true, 'Expected audit to block malicious npm dependency specs');
+
+        // 8. Reserved plugin IDs rejected by plugin-loader and plugin-cli
+        for (const reserved of ['search', 'install', 'system']) {
+          const valRes = validatePluginManifest({ id: reserved, name: reserved, kind: 'feature' }, path.join(wsDir, reserved));
+          assert.equal(valRes.ok, false, `Expected validatePluginManifest to reject reserved ID ${reserved}`);
+        }
+
+        // 9. System plugin CLI disable -> list -> enable uses system_plugin_states
+        const sysDbEnv = { ...process.env, DB_PATH: path.join(wsDir, 'cli-sys.db') };
+        execFileSync(process.execPath, [cliPath, 'disable', 'builtin-analytics', '--dir', wsDir, '--json'], {
+          encoding: 'utf8',
+          env: sysDbEnv,
+        });
+        const listDisOut = execFileSync(process.execPath, [cliPath, 'list', '--dir', wsDir, '--json'], {
+          encoding: 'utf8',
+          env: sysDbEnv,
+        });
+        const listDisJson = JSON.parse(listDisOut) as { items: Array<{ id: string; enabled: boolean }> };
+        assert.equal(listDisJson.items.find((i) => i.id === 'builtin-analytics')?.enabled, false);
+        execFileSync(process.execPath, [cliPath, 'enable', 'builtin-analytics', '--dir', wsDir, '--json'], {
+          encoding: 'utf8',
+          env: sysDbEnv,
+        });
+        const listEnOut = execFileSync(process.execPath, [cliPath, 'list', '--dir', wsDir, '--json'], {
+          encoding: 'utf8',
+          env: sysDbEnv,
+        });
+        const listEnJson = JSON.parse(listEnOut) as { items: Array<{ id: string; enabled: boolean }> };
+        assert.equal(listEnJson.items.find((i) => i.id === 'builtin-analytics')?.enabled, true);
+
+        // 10. plugin:add refuses shadowing an already-owned plugins/<id> directory
+        const lockBefore = fs.readFileSync(path.join(wsDir, 'local/plugins.lock.json'), 'utf8');
+        let shadowFailed = false;
+        try {
+          execFileSync(
+            process.execPath,
+            [cliPath, 'add', srcPlugin, '--dir', wsDir, '--skip-build', '--skip-e2e', '--yes', '--json'],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          );
+        } catch (err) {
+          shadowFailed = true;
+          const resJson = JSON.parse(String((err as { stdout?: string }).stdout ?? '{}')) as { ok: boolean; error?: string };
+          assert.equal(resJson.ok, false);
+          assert.ok(String(resJson.error ?? '').includes('plugins/demo-tool'));
+        }
+        assert.equal(shadowFailed, true, 'Expected plugin:add to refuse shadowing owned plugins/demo-tool');
+        assert.equal(fs.readFileSync(path.join(wsDir, 'local/plugins.lock.json'), 'utf8'), lockBefore);
+
+        // 11. plugin:remove on ejected built-in system plugin restores built-in cleanly
+        const restoreOut = execFileSync(
+          process.execPath,
+          [cliPath, 'remove', 'builtin-analytics', '--dir', wsDir, '--skip-build', '--json'],
+          { encoding: 'utf8' },
+        );
+        const restoreJson = JSON.parse(restoreOut) as { ok: boolean; restoredBuiltin?: boolean };
+        assert.equal(restoreJson.ok, true);
+        assert.equal(restoreJson.restoredBuiltin, true);
+        assert.ok(!fs.existsSync(path.join(wsDir, 'plugins/builtin-analytics')));
+        assert.ok(fs.existsSync(path.join(wsDir, 'packages/starter/plugins/builtin-analytics/qqbot-plugin.json')));
+
+        // 12. Registry root directory gives clear actionable error instead of generic missing manifest
+        const regOnlyDir = path.join(wsDir, 'reg-only');
+        fs.mkdirSync(regOnlyDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(regOnlyDir, 'registry.json'),
+          JSON.stringify({ plugins: [{ id: 'sample-a', path: 'plugins/sample-a' }] }),
+        );
+        let regOnlyFailed = false;
+        try {
+          execFileSync(
+            process.execPath,
+            [cliPath, 'add', regOnlyDir, '--dir', wsDir, '--skip-build', '--skip-e2e', '--json'],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          );
+        } catch (err) {
+          regOnlyFailed = true;
+          const resJson = JSON.parse(String((err as { stdout?: string }).stdout ?? '{}')) as { error?: string };
+          assert.ok(String(resJson.error ?? '').includes('registry.json'));
+          assert.ok(String(resJson.error ?? '').includes('plugins/sample-a'));
+        }
+        assert.equal(regOnlyFailed, true, 'Expected plugin:add on registry root to fail with actionable hint');
       } finally {
         fs.rmSync(wsDir, { recursive: true, force: true });
+      }
+    });
+
+    await runCase('core: custom kind=system plugin is not duplicated and shares system_plugin_states', async () => {
+      const sysDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-custom-sys-'));
+      const customSys: BotModule = {
+        id: 'custom-sys-panel',
+        name: 'Custom Sys',
+        description: 'custom system plugin',
+        version: '0.1.0',
+        kind: 'system',
+        nav: { path: '/plugins/custom-sys-panel', label: 'Custom Sys', icon: 'Puzzle' },
+        setup: () => ({}),
+      };
+      const sysRuntime = new BotRuntime({
+        dbPath: path.join(sysDir, 'sys.db'),
+        mediaDir: path.join(sysDir, 'media'),
+        secretsPath: path.join(sysDir, 'secrets.json'),
+        modules: [customSys],
+        systemPlugins: [
+          {
+            id: 'custom-sys-panel',
+            name: 'Custom Sys',
+            description: 'custom system plugin',
+            path: '/plugins/custom-sys-panel',
+            icon: 'Puzzle',
+            source: 'local',
+          },
+        ],
+        useSimulator: true,
+      });
+      await sysRuntime.start({ enableRealTimers: false });
+      try {
+        assert.equal(
+          sysRuntime.getMountedModules().some((m) => m.id === 'custom-sys-panel'),
+          false,
+          'kind=system plugin should not be duplicated in getMountedModules()',
+        );
+        assert.equal(
+          sysRuntime.setModuleEnabled('custom-sys-panel', false),
+          null,
+          'setModuleEnabled() must reject kind=system plugins cleanly without mutating state',
+        );
+        assert.equal(sysRuntime.isModuleEnabled('custom-sys-panel'), true);
+        sysRuntime.setSystemPluginEnabled('custom-sys-panel', false);
+        assert.equal(sysRuntime.isModuleEnabled('custom-sys-panel'), false);
+        sysRuntime.setSystemPluginEnabled('custom-sys-panel', true);
+        assert.equal(sysRuntime.isModuleEnabled('custom-sys-panel'), true);
+      } finally {
+        await sysRuntime.stop();
+        fs.rmSync(sysDir, { recursive: true, force: true });
+      }
+    });
+
+    await runCase('core: upgrade-base migrates legacy v0.1/v0.2 project cleanly and preserves modules/', async () => {
+      const rootDir = findWorkspaceRoot();
+      const upgCandidates = [
+        path.join(rootDir, 'scripts/qqbot/scripts/upgrade-base.mjs'),
+        path.join(rootDir, 'skills/qqbot-dev/scripts/upgrade-base.mjs'),
+      ];
+      const upgPath = upgCandidates.find((p) => fs.existsSync(p));
+      assert.ok(upgPath, 'upgrade-base.mjs not found');
+      const legacyWs = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-legacy-upg-'));
+      try {
+        fs.mkdirSync(path.join(legacyWs, 'packages/sdk'), { recursive: true });
+        fs.mkdirSync(path.join(legacyWs, 'packages/starter'), { recursive: true });
+        fs.mkdirSync(path.join(legacyWs, 'modules/my-legacy'), { recursive: true });
+        fs.writeFileSync(path.join(legacyWs, 'modules/my-legacy/qqbot-plugin.json'), JSON.stringify({ id: 'my-legacy', name: 'Legacy' }));
+        fs.writeFileSync(
+          path.join(legacyWs, 'package.json'),
+          JSON.stringify({
+            name: 'legacy-app',
+            private: true,
+            workspaces: ['packages/*', 'modules/*'],
+            scripts: { build: 'npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter' },
+          }),
+        );
+        fs.writeFileSync(path.join(legacyWs, 'Dockerfile'), 'FROM node:22\nCOPY modules ./modules\n');
+        execFileSync(
+          process.execPath,
+          [upgPath, '--source', rootDir, '--skip-install', '--dir', legacyWs],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        assert.ok(fs.existsSync(path.join(legacyWs, 'plugins/.gitkeep')), 'Expected plugins/.gitkeep created');
+        assert.ok(fs.existsSync(path.join(legacyWs, 'modules/my-legacy/qqbot-plugin.json')), 'Expected modules/my-legacy preserved');
+        const upgPkg = JSON.parse(fs.readFileSync(path.join(legacyWs, 'package.json'), 'utf8')) as {
+          workspaces: string[];
+          scripts: Record<string, string>;
+        };
+        assert.ok(upgPkg.workspaces.includes('plugins/*'));
+        assert.ok(upgPkg.workspaces.includes('modules/*'));
+        assert.ok(upgPkg.scripts.build.includes('build-plugins.mjs'));
+        assert.ok(upgPkg.scripts.build.includes('build:web'));
+        assert.ok(upgPkg.scripts.verify);
+        assert.ok(upgPkg.scripts['plugin:search']);
+      } finally {
+        fs.rmSync(legacyWs, { recursive: true, force: true });
+      }
+    });
+
+    await runCase('core: QQBOT_E2E_PLUGIN gate fails non-zero when a plugin fails to load', async () => {
+      const rootDir = findWorkspaceRoot();
+      const pluginDir = path.join(rootDir, 'plugins/__e2e_temp_broken_gate__');
+      fs.mkdirSync(pluginDir, { recursive: true });
+      try {
+        fs.writeFileSync(
+          path.join(pluginDir, 'qqbot-plugin.json'),
+          JSON.stringify({
+            id: 'temp-broken-gate',
+            name: 'Broken Gate',
+            version: '0.1.0',
+            kind: 'feature',
+            entry: { server: './dist/nonexistent.js' },
+          }),
+        );
+        let exitedNonZero = false;
+        try {
+          execFileSync(process.execPath, [path.join(rootDir, 'packages/starter/dist/server/cli-e2e.js')], {
+            cwd: rootDir,
+            env: { ...process.env, QQBOT_E2E_PLUGIN: 'temp-broken-gate' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch {
+          exitedNonZero = true;
+        }
+        assert.equal(exitedNonZero, true, 'Expected QQBOT_E2E_PLUGIN gate to exit non-zero on load failure');
+      } finally {
+        fs.rmSync(pluginDir, { recursive: true, force: true });
       }
     });
   }

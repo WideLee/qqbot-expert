@@ -1,0 +1,33 @@
+{
+  "id": "builtin-conversations",
+  "name": "会话管理",
+  "version": "0.3.0",
+  "kind": "system",
+  "description": "单聊/群聊对话记录、成员列表与资料异步同步页面。",
+  "author": "QQBotExpert",
+  "license": "MIT",
+  "entry": {
+    "web": "./src/ui/entry.tsx"
+  },
+  "priority": 100,
+  "uiSlots": [
+    {
+      "slot": "nav",
+      "path": "/conversations",
+      "label": "会话管理",
+      "icon": "MessageSquare",
+      "group": "main",
+      "order": 30
+    }
+  ],
+  "capabilities": {
+    "required": [],
+    "optional": []
+  },
+  "secrets": [],
+  "permissions": {
+    "fsWrite": false,
+    "networkOutbound": false,
+    "coreApi": ["conversations.read"]
+  }
+}

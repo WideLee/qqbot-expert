@@ -8,9 +8,11 @@ import type {
   PluginKind,
   PluginManifest,
   PluginSource,
+  SystemPluginInfo,
 } from './types.js';
 
 const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
+const RESERVED_PLUGIN_IDS = new Set(['search', 'install', 'system']);
 const VALID_KINDS = new Set<PluginKind>(['system', 'middleware', 'provider', 'feature']);
 
 export interface PluginsLockEntry {
@@ -43,6 +45,7 @@ export interface DiscoveredPlugin {
 
 export interface LoadedPluginsResult {
   modules: BotModule[];
+  systemPlugins: Array<Omit<SystemPluginInfo, 'enabled'>>;
   failed: FailedPluginInfo[];
   discovered: DiscoveredPlugin[];
 }
@@ -98,6 +101,13 @@ export function validatePluginManifest(raw: unknown, dirPath: string): {
       ok: false,
       error: `非法插件 ID "${id}"（需符合 ${PLUGIN_ID_RE.source}）`,
       idHint: id || fallbackId,
+    };
+  }
+  if (RESERVED_PLUGIN_IDS.has(id)) {
+    return {
+      ok: false,
+      error: `插件 ID "${id}" 为系统保留名称，请更换其他 ID`,
+      idHint: id,
     };
   }
 
@@ -232,9 +242,11 @@ export function discoverPluginDirs(rootDir = findWorkspaceRoot()): {
   const discovered: DiscoveredPlugin[] = [];
   const failed: FailedPluginInfo[] = [];
 
-  const scanRoots: Array<{ dir: string; defaultSource: PluginSource }> = [
-    { dir: path.join(rootDir, 'modules'), defaultSource: 'local' },
+  const scanRoots: Array<{ dir: string; defaultSource: PluginSource; isOwned?: boolean }> = [
+    { dir: path.join(rootDir, 'plugins'), defaultSource: 'local', isOwned: true },
+    { dir: path.join(rootDir, 'modules'), defaultSource: 'local', isOwned: true }, // legacy compat
     { dir: path.join(rootDir, 'local/plugins'), defaultSource: 'community' },
+    { dir: path.join(rootDir, 'packages/starter/plugins'), defaultSource: 'builtin' },
   ];
 
   for (const scanRoot of scanRoots) {
@@ -248,7 +260,7 @@ export function discoverPluginDirs(rootDir = findWorkspaceRoot()): {
     entries.sort((a, b) => a.name.localeCompare(b.name));
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
 
       const pluginDir = path.join(scanRoot.dir, entry.name);
@@ -288,27 +300,29 @@ export function discoverPluginDirs(rootDir = findWorkspaceRoot()): {
 
       const { manifest } = validated;
       if (seenIds.has(manifest.id)) {
-        // modules/<id> takes precedence over local/plugins/<id>
+        // Precedence: plugins/ > legacy modules/ > local/plugins/ > packages/starter/plugins/
         continue;
       }
       seenIds.add(manifest.id);
 
       const lockEntry = lock.plugins[manifest.id];
-      const isLocalDir = scanRoot.defaultSource === 'local';
-      const source: PluginSource = isLocalDir
+      const isOwnedDir = Boolean(scanRoot.isOwned);
+      const source: PluginSource = isOwnedDir
         ? lockEntry?.ejected && lockEntry.source
           ? lockEntry.source
           : 'local'
-        : lockEntry?.source === 'official'
-          ? 'official'
-          : 'community';
+        : scanRoot.defaultSource === 'builtin'
+          ? 'builtin'
+          : lockEntry?.source === 'official'
+            ? 'official'
+            : 'community';
 
       discovered.push({
         id: manifest.id,
         dirPath: pluginDir,
         manifestPath: manifestBundle.manifestPath,
         source,
-        ejected: Boolean(isLocalDir && lockEntry?.ejected),
+        ejected: Boolean(isOwnedDir && lockEntry?.ejected),
         manifest,
       });
     }
@@ -369,11 +383,43 @@ function extractModuleExport(modNs: Record<string, unknown>, pluginId: string): 
   return null;
 }
 
+export function buildSystemPluginMetas(
+  discovered: DiscoveredPlugin[],
+): Array<Omit<SystemPluginInfo, 'enabled'>> {
+  const items: Array<{ order: number; meta: Omit<SystemPluginInfo, 'enabled'> }> = [];
+  for (const plugin of discovered) {
+    if (plugin.manifest.kind !== 'system') continue;
+    const navSlot = (plugin.manifest.uiSlots ?? []).find((s) => s.slot === 'nav' && s.path);
+    items.push({
+      order: navSlot?.order ?? plugin.manifest.priority ?? 100,
+      meta: {
+        id: plugin.id,
+        name: plugin.manifest.name,
+        description: plugin.manifest.description,
+        path: navSlot?.path ?? `/plugins/${plugin.id}`,
+        icon: navSlot?.icon ?? 'Puzzle',
+        source: plugin.source,
+        ejected: plugin.ejected,
+      },
+    });
+  }
+  items.sort((a, b) => a.order - b.order || a.meta.id.localeCompare(b.meta.id));
+  return items.map((x) => x.meta);
+}
+
+export function discoverSystemPluginMetas(
+  rootDir = findWorkspaceRoot(),
+): Array<Omit<SystemPluginInfo, 'enabled'>> {
+  const { discovered } = discoverPluginDirs(rootDir);
+  return buildSystemPluginMetas(discovered);
+}
+
 export async function loadDiscoveredPlugins(opts?: {
   rootDir?: string;
 }): Promise<LoadedPluginsResult> {
   const rootDir = opts?.rootDir ?? findWorkspaceRoot();
   const { discovered, failed } = discoverPluginDirs(rootDir);
+  const systemPlugins = buildSystemPluginMetas(discovered);
   const modules: BotModule[] = [];
 
   for (const plugin of discovered) {
@@ -390,6 +436,25 @@ export async function loadDiscoveredPlugins(opts?: {
           source: plugin.source,
           dirPath: plugin.dirPath,
           error: `未找到声明的服务端入口：${plugin.manifest.entry.server}（请先构建插件）`,
+        });
+      } else if (plugin.manifest.kind !== 'system') {
+        const navSlot = (plugin.manifest.uiSlots ?? []).find((s) => s.slot === 'nav' && s.path);
+        modules.push({
+          id: plugin.manifest.id,
+          name: plugin.manifest.name,
+          description: plugin.manifest.description,
+          version: plugin.manifest.version,
+          kind: plugin.manifest.kind,
+          priority: plugin.manifest.priority ?? 100,
+          source: plugin.source,
+          ejected: plugin.ejected,
+          manifest: plugin.manifest,
+          nav: {
+            path: navSlot?.path ?? `/plugins/${plugin.manifest.id}`,
+            label: navSlot?.label ?? plugin.manifest.name,
+            icon: navSlot?.icon ?? 'Puzzle',
+          },
+          setup: () => ({}),
         });
       }
       continue;
@@ -440,5 +505,5 @@ export async function loadDiscoveredPlugins(opts?: {
 
   modules.sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.id.localeCompare(b.id));
 
-  return { modules, failed, discovered };
+  return { modules, systemPlugins, failed, discovered };
 }

@@ -1,0 +1,33 @@
+{
+  "id": "builtin-analytics",
+  "name": "数据统计",
+  "version": "0.3.0",
+  "kind": "system",
+  "description": "消息趋势、用户增长、回复质量与费用统计分析页面。",
+  "author": "QQBotExpert",
+  "license": "MIT",
+  "entry": {
+    "web": "./src/ui/entry.tsx"
+  },
+  "priority": 100,
+  "uiSlots": [
+    {
+      "slot": "nav",
+      "path": "/analytics",
+      "label": "数据统计",
+      "icon": "BarChart3",
+      "group": "main",
+      "order": 20
+    }
+  ],
+  "capabilities": {
+    "required": [],
+    "optional": []
+  },
+  "secrets": [],
+  "permissions": {
+    "fsWrite": false,
+    "networkOutbound": false,
+    "coreApi": ["analytics.read"]
+  }
+}

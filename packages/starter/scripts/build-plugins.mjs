@@ -20,8 +20,10 @@ function findWorkspaceRoot(startDir) {
 
 const rootDir = findWorkspaceRoot(import.meta.dirname);
 const scanRoots = [
-  path.join(rootDir, 'modules'),
+  path.join(rootDir, 'plugins'),
+  path.join(rootDir, 'modules'), // legacy compat
   path.join(rootDir, 'local/plugins'),
+  path.join(rootDir, 'packages/starter/plugins'),
 ];
 
 const seenPluginIds = new Set();
@@ -34,10 +36,14 @@ for (const scanRoot of scanRoots) {
   if (!fs.existsSync(scanRoot)) continue;
   const entries = fs.readdirSync(scanRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
 
     const pluginDir = path.join(scanRoot, entry.name);
+    const realScanRoot = fs.realpathSync(scanRoot);
+    const realPluginDir = fs.realpathSync(pluginDir);
+    const rootWithSep = realScanRoot.endsWith(path.sep) ? realScanRoot : `${realScanRoot}${path.sep}`;
+    if (!realPluginDir.startsWith(rootWithSep)) continue;
     const manifestPath = fs.existsSync(path.join(pluginDir, 'qqbot-plugin.json'))
       ? path.join(pluginDir, 'qqbot-plugin.json')
       : fs.existsSync(path.join(pluginDir, 'module.json'))

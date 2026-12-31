@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, Play, RefreshCw } from 'lucide-react';
-import { AppButton, AppCard, AppEmptyState, AppStatusBadge, TopBar } from '../components/index';
+import { AppButton, AppCard, AppEmptyState, AppStatusBadge, TopBar } from '@/components/index';
 
 interface ScheduleItem {
   moduleId: string;
@@ -128,4 +128,10 @@ export const SchedulesPage: React.FC<{ onChanged?: () => void }> = ({ onChanged 
       </div>
     </>
   );
+};
+
+export default {
+  navPages: {
+    '/schedules': SchedulesPage,
+  },
 };

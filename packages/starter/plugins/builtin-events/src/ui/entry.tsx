@@ -9,7 +9,7 @@ import {
   AppStatusBadge,
   SearchInput,
   TopBar,
-} from '../components/index';
+} from '@/components/index';
 
 interface EventItem {
   id: string;
@@ -125,8 +125,9 @@ const EventInspectorBody: React.FC<{ item: EventItem }> = ({ item }) => {
 
 export const EventsPage: React.FC<{
   initialSelectedId?: string | null;
+  onClearSelectedId?: () => void;
   onChanged?: () => void;
-}> = ({ initialSelectedId, onChanged }) => {
+}> = ({ initialSelectedId, onClearSelectedId, onChanged }) => {
   const [filter, setFilter] = useState<(typeof DECISION_TABS)[number]['value']>('all');
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<EventItem[]>([]);
@@ -139,15 +140,17 @@ export const EventsPage: React.FC<{
       .then((r) => r.json())
       .then((json: { items: EventItem[] }) => {
         const list = json.items ?? [];
+        const hasInitial = Boolean(initialSelectedId && list.some((e) => e.id === initialSelectedId));
         setItems(list);
         setSelectedId((prev) => {
-          if (initialSelectedId && list.some((e) => e.id === initialSelectedId)) return initialSelectedId;
+          if (hasInitial && initialSelectedId) return initialSelectedId;
           if (prev && list.some((e) => e.id === prev)) return prev;
           return list[0]?.id ?? null;
         });
+        if (hasInitial) onClearSelectedId?.();
       })
       .catch(() => {});
-  }, [filter, initialSelectedId]);
+  }, [filter, initialSelectedId, onClearSelectedId]);
 
   useEffect(() => {
     load();
@@ -278,4 +281,10 @@ export const EventsPage: React.FC<{
       </div>
     </>
   );
+};
+
+export default {
+  navPages: {
+    '/events': EventsPage,
+  },
 };

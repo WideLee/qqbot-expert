@@ -10,6 +10,15 @@
   "discussionsUrl": "https://github.com/WideLee/qqbot-expert/discussions",
   "newDiscussionUrl": "https://github.com/WideLee/qqbot-expert/discussions/new",
   "releasesApiUrl": "https://api.github.com/repos/WideLee/qqbot-expert/releases/latest",
+  "officialPluginsRepo": {
+    "owner": "WideLee",
+    "repo": "qqbot-expert-plugins",
+    "fullName": "WideLee/qqbot-expert-plugins",
+    "defaultBranch": "main",
+    "pluginsDir": "plugins",
+    "registryPath": "registry.json",
+    "url": "https://github.com/WideLee/qqbot-expert-plugins"
+  },
   "supportAssistant": {
     "name": "QQ机器人开放平台小助手",
     "uin": "3889000008",

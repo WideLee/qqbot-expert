@@ -75,8 +75,10 @@ function discoverWebPlugins(rootDir: string): Array<{
   }> = [];
 
   const roots = [
-    { dir: path.join(rootDir, 'modules'), defaultSource: 'local' },
+    { dir: path.join(rootDir, 'plugins'), defaultSource: 'local', isOwned: true },
+    { dir: path.join(rootDir, 'modules'), defaultSource: 'local', isOwned: true }, // legacy compat
     { dir: path.join(rootDir, 'local/plugins'), defaultSource: 'community' },
+    { dir: path.join(rootDir, 'packages/starter/plugins'), defaultSource: 'builtin' },
   ];
 
   for (const scanRoot of roots) {
@@ -102,7 +104,7 @@ function discoverWebPlugins(rootDir: string): Array<{
       }
 
       const id = typeof manifest.id === 'string' ? manifest.id.trim() : '';
-      if (!PLUGIN_ID_RE.test(id) || seen.has(id)) continue;
+      if (!PLUGIN_ID_RE.test(id) || ['search', 'install', 'system'].includes(id) || seen.has(id)) continue;
 
       const entryObj =
         manifest.entry && typeof manifest.entry === 'object'
@@ -127,13 +129,15 @@ function discoverWebPlugins(rootDir: string): Array<{
       seen.add(id);
       const lockEntry = lock[id];
       const source =
-        scanRoot.defaultSource === 'local'
+        scanRoot.isOwned
           ? lockEntry?.ejected && lockEntry.source
             ? lockEntry.source
             : 'local'
-          : lockEntry?.source === 'official'
-            ? 'official'
-            : 'community';
+          : scanRoot.defaultSource === 'builtin'
+            ? 'builtin'
+            : lockEntry?.source === 'official'
+              ? 'official'
+              : 'community';
 
       results.push({
         id,
@@ -207,8 +211,10 @@ export default defineConfig({
     fs: {
       allow: [
         workspaceRoot,
+        path.join(workspaceRoot, 'plugins'),
         path.join(workspaceRoot, 'modules'),
         path.join(workspaceRoot, 'local/plugins'),
+        path.join(workspaceRoot, 'packages/starter/plugins'),
       ],
     },
     proxy: {

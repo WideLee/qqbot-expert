@@ -1,0 +1,33 @@
+{
+  "id": "builtin-schedules",
+  "name": "定时任务",
+  "version": "0.3.0",
+  "kind": "system",
+  "description": "各插件注册的定时任务总览与手动触发入口。",
+  "author": "QQBotExpert",
+  "license": "MIT",
+  "entry": {
+    "web": "./src/ui/entry.tsx"
+  },
+  "priority": 100,
+  "uiSlots": [
+    {
+      "slot": "nav",
+      "path": "/schedules",
+      "label": "定时任务",
+      "icon": "CalendarClock",
+      "group": "main",
+      "order": 60
+    }
+  ],
+  "capabilities": {
+    "required": [],
+    "optional": []
+  },
+  "secrets": [],
+  "permissions": {
+    "fsWrite": false,
+    "networkOutbound": false,
+    "coreApi": ["schedules.read", "schedules.trigger"]
+  }
+}

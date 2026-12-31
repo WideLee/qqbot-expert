@@ -5,7 +5,7 @@
 ## 改动范围
 - [ ] `packages/sdk`
 - [ ] `packages/starter`（Server / WebUI）
-- [ ] `modules/` 或示例模块
+- [ ] `plugins/` 插件（或兼容旧版 `modules/`）
 - [ ] `skills/qqbot-dev`（规范 / 脚本）
 - [ ] `distributions/workbuddy`（同步产物）
 - [ ] 文档 / `.github/` 工作流

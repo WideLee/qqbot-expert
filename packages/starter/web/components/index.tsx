@@ -326,3 +326,10 @@ export const AppDrawer: React.FC<{
     </div>
   );
 };
+
+export {
+  PluginSlotsProvider,
+  usePluginSlots,
+  type PluginSlotsContextValue,
+  type PluginWidgetSlotItem,
+} from './PluginSlotsContext';

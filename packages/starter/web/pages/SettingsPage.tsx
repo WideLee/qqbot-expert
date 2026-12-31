@@ -6,15 +6,18 @@ import {
   ExternalLink,
   KeyRound,
   Link2,
+  Puzzle,
   QrCode,
   RefreshCw,
   Shield,
   Sparkles,
 } from 'lucide-react';
 import { AppButton, AppCard, AppInput, AppPillTabs, AppStatusBadge, SecretInput, TopBar } from '../components/index';
+import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
+import { usePluginSlots } from '../components/PluginSlotsContext';
 
 type TransportMode = 'mock' | 'websocket' | 'webhook';
-type SectionTab = 'qq' | 'llm' | 'cloud' | 'security';
+type SectionTab = 'qq' | 'llm' | 'cloud' | 'security' | (string & {});
 type QrState = 'idle' | 'loading' | 'waiting' | 'expired' | 'error';
 
 interface SettingsState {
@@ -41,6 +44,7 @@ const NAV_ITEMS: Array<{ id: SectionTab; label: string; icon: React.ReactNode }>
 ];
 
 export const SettingsPage: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
+  const { settingsTabs } = usePluginSlots();
   const [section, setSection] = useState<SectionTab>('qq');
   const [state, setState] = useState<SettingsState | null>(null);
   const [appId, setAppId] = useState('');
@@ -238,6 +242,15 @@ export const SettingsPage: React.FC<{ onChanged?: () => void }> = ({ onChanged }
     }
   };
 
+  const activePluginTab = settingsTabs.find((t) => `plugin:${t.pluginId}:${t.tabId}` === section) ?? null;
+
+  useEffect(() => {
+    const isCore = section === 'qq' || section === 'llm' || section === 'cloud' || section === 'security';
+    if (!isCore && !activePluginTab) {
+      setSection('qq');
+    }
+  }, [section, activePluginTab]);
+
   if (!state) return null;
 
   return (
@@ -282,6 +295,27 @@ export const SettingsPage: React.FC<{ onChanged?: () => void }> = ({ onChanged }
                 </span>
               </button>
             ))}
+            {settingsTabs.length > 0 && (
+              <div className="sidebar-group-label" style={{ marginTop: 8 }}>
+                插件设置
+              </div>
+            )}
+            {settingsTabs.map((tab) => {
+              const tabKey = `plugin:${tab.pluginId}:${tab.tabId}`;
+              return (
+                <button
+                  key={tabKey}
+                  type="button"
+                  className={`sidebar-item ${section === tabKey ? 'active' : ''}`}
+                  onClick={() => setSection(tabKey)}
+                >
+                  <span className="sidebar-item-left">
+                    <Puzzle size={14} />
+                    <span>{tab.label}</span>
+                  </span>
+                </button>
+              );
+            })}
           </nav>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -613,6 +647,12 @@ export const SettingsPage: React.FC<{ onChanged?: () => void }> = ({ onChanged }
                   </div>
                 </div>
               </AppCard>
+            )}
+
+            {activePluginTab && (
+              <PluginErrorBoundary pluginId={activePluginTab.pluginId}>
+                <activePluginTab.component />
+              </PluginErrorBoundary>
             )}
           </div>
         </div>

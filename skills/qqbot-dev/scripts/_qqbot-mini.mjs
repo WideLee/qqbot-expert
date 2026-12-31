@@ -29,7 +29,7 @@ function resolveFrameworkVersion() {
       // fallback below
     }
   }
-  return '0.2.3';
+  return '0.3.0';
 }
 
 export const QQBOT_EXPERT_VERSION = resolveFrameworkVersion();
@@ -329,18 +329,21 @@ export async function createQQBotUrlLink(accessToken, callbackData) {
   });
 }
 
-export function extractTarGz(tarFile, extractDir) {
-  fs.mkdirSync(extractDir, { recursive: true });
+export function resolveTarBin() {
   if (process.platform === 'win32') {
     const winTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
     if (fs.existsSync(winTar)) {
-      execFileSync(winTar, ['-xzf', tarFile, '-C', extractDir], { stdio: 'inherit' });
-    } else {
-      execFileSync('tar', ['--force-local', '-xzf', tarFile, '-C', extractDir], { stdio: 'inherit' });
+      return { cmd: winTar, prefixArgs: [] };
     }
-  } else {
-    execFileSync('tar', ['-xzf', tarFile, '-C', extractDir], { stdio: 'inherit' });
+    return { cmd: 'tar', prefixArgs: ['--force-local'] };
   }
+  return { cmd: 'tar', prefixArgs: [] };
+}
+
+export function extractTarGz(tarFile, extractDir, { stdio = 'inherit' } = {}) {
+  fs.mkdirSync(extractDir, { recursive: true });
+  const { cmd, prefixArgs } = resolveTarBin();
+  execFileSync(cmd, [...prefixArgs, '-xzf', tarFile, '-C', extractDir], { stdio });
   const entries = fs.readdirSync(extractDir).filter((name) => !name.startsWith('.'));
   if (entries.length === 1) {
     const candidate = path.join(extractDir, entries[0]);

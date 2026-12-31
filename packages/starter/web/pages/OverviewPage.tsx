@@ -17,7 +17,7 @@ import {
   TopBar,
 } from '../components/index';
 import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
-import { REGISTERED_OVERVIEW_WIDGETS } from '../modules/registry';
+import { usePluginSlots } from '../components/PluginSlotsContext';
 
 interface OverviewData {
   status: {
@@ -72,8 +72,12 @@ function formatUptime(sec: number): string {
 export const OverviewPage: React.FC<{
   onNavigate: (path: string) => void;
   onSelectEvent: (eventId: string) => void;
-}> = ({ onNavigate, onSelectEvent }) => {
+  onChanged?: () => void;
+  hasAnalytics?: boolean;
+  hasEvents?: boolean;
+}> = ({ onNavigate, onSelectEvent, onChanged, hasAnalytics = true, hasEvents = true }) => {
   const [data, setData] = useState<OverviewData | null>(null);
+  const { overviewWidgets } = usePluginSlots();
 
   const load = useCallback(() => {
     void fetch('/api/overview')
@@ -87,12 +91,13 @@ export const OverviewPage: React.FC<{
   }, [load]);
 
   const toggleModule = async (id: string, enabled: boolean) => {
-    await fetch(`/api/modules/${encodeURIComponent(id)}/toggle`, {
+    await fetch(`/api/plugins/${encodeURIComponent(id)}/toggle`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
     });
     load();
+    onChanged?.();
   };
 
   const alertCount = (data?.eventCounts.degraded ?? 0) + (data?.eventCounts.failed ?? 0);
@@ -131,10 +136,12 @@ export const OverviewPage: React.FC<{
           <AppCard
             title="运行状态"
             actions={
-              <AppButton variant="ghost" size="small" onClick={() => onNavigate('/analytics')}>
-                查看数据统计
-                <ArrowUpRight size={13} />
-              </AppButton>
+              hasAnalytics ? (
+                <AppButton variant="ghost" size="small" onClick={() => onNavigate('/analytics')}>
+                  查看数据统计
+                  <ArrowUpRight size={13} />
+                </AppButton>
+              ) : undefined
             }
           >
             <div className="kv-list">
@@ -160,9 +167,9 @@ export const OverviewPage: React.FC<{
           </AppCard>
 
           <AppCard
-            title="已挂载模块"
+            title="已挂载插件"
             actions={
-              <AppButton variant="ghost" size="small" onClick={() => onNavigate('/modules')}>
+              <AppButton variant="ghost" size="small" onClick={() => onNavigate('/plugins')}>
                 插件中心
                 <ArrowUpRight size={13} />
               </AppButton>
@@ -200,10 +207,12 @@ export const OverviewPage: React.FC<{
         <AppCard
           title="最近事件"
           actions={
-            <AppButton variant="ghost" size="small" onClick={() => onNavigate('/events')}>
-              全部事件
-              <ArrowUpRight size={13} />
-            </AppButton>
+            hasEvents ? (
+              <AppButton variant="ghost" size="small" onClick={() => onNavigate('/events')}>
+                全部事件
+                <ArrowUpRight size={13} />
+              </AppButton>
+            ) : undefined
           }
           flush={Boolean(data && data.recentEvents.length > 0)}
         >
@@ -229,7 +238,11 @@ export const OverviewPage: React.FC<{
                   {data.recentEvents.map((ev) => {
                     const meta = DECISION_META[ev.decision] ?? DECISION_META.recorded;
                     return (
-                      <tr key={ev.id} className="clickable" onClick={() => onSelectEvent(ev.id)}>
+                      <tr
+                        key={ev.id}
+                        className={hasEvents ? 'clickable' : undefined}
+                        onClick={hasEvents ? () => onSelectEvent(ev.id) : undefined}
+                      >
                         <td className="tabular-nums" style={{ whiteSpace: 'nowrap', color: 'var(--ds-muted)' }}>
                           {new Date(ev.receivedAt).toLocaleTimeString('zh-CN')}
                         </td>
@@ -247,7 +260,7 @@ export const OverviewPage: React.FC<{
           )}
         </AppCard>
 
-        {REGISTERED_OVERVIEW_WIDGETS.map((w) => {
+        {overviewWidgets.map((w) => {
           const WidgetComp = w.component;
           return (
             <PluginErrorBoundary key={`${w.pluginId}:${w.widgetId}`} pluginId={w.pluginId}>

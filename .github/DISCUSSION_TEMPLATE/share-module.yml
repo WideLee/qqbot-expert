@@ -1,15 +1,15 @@
-title: "[模块] "
-labels: ["module", "show-and-tell"]
+title: "[插件] "
+labels: ["plugin", "show-and-tell"]
 body:
   - type: markdown
     attributes:
       value: |
-        > 🔒 **发布前提醒**：确认模块代码与文档中**不包含**任何硬编码密钥、`local/secrets.json` 或真实群聊数据。
+        > 🔒 **发布前提醒**：确认插件代码与文档中**不包含**任何硬编码密钥、`local/secrets.json` 或真实群聊数据。
 
   - type: input
     id: module_id
     attributes:
-      label: 模块名称与 ID
+      label: 插件名称与 ID
       placeholder: 例如：群投票管家 (group-poll)
     validations:
       required: true
@@ -18,14 +18,14 @@ body:
     id: purpose
     attributes:
       label: 核心功能与适用场景
-      placeholder: 简述模块能力、群内指令与管理端页面包含什么。
+      placeholder: 简述插件能力、群内指令与管理端页面包含什么。
     validations:
       required: true
 
   - type: input
     id: repo_url
     attributes:
-      label: 模块仓库 / PR 链接
+      label: 插件仓库 / PR 链接
       placeholder: https://github.com/...
     validations:
       required: true
@@ -42,4 +42,4 @@ body:
     id: ai_prompt
     attributes:
       label: 一句话“让 AI 帮你装进项目”的提示词（可选）
-      placeholder: 请参考 <链接> 按照 modules/<id> 规范把这个模块接入我的 QQBot Starter 项目，并跑通 verify-project.mjs。
+      placeholder: 请参考 <链接> 按照 plugins/<id>（qqbot-plugin.json）规范把这个插件接入我的 QQBot Starter 项目，并跑通 verify-project.mjs。

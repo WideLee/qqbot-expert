@@ -9,8 +9,9 @@ function getFlagValue(flag, fallback = '') {
 }
 
 const repoConfig = loadRepoConfig();
-const kind = getFlagValue('--kind', 'bot') === 'module' ? 'module' : 'bot';
-const name = redactSecrets(getFlagValue('--name', kind === 'module' ? '我的业务模块' : '我的 QQ 机器人'));
+const rawKind = getFlagValue('--kind', 'bot');
+const kind = rawKind === 'plugin' || rawKind === 'module' ? 'plugin' : 'bot';
+const name = redactSecrets(getFlagValue('--name', kind === 'plugin' ? '我的插件' : '我的 QQ 机器人'));
 const summary = redactSecrets(getFlagValue('--summary', '请在这里补充它解决了什么场景、有哪些亮点功能。'));
 const shareUrl = redactSecrets(getFlagValue('--share-url', ''));
 const repoUrl = redactSecrets(getFlagValue('--repo-url', ''));
@@ -18,27 +19,27 @@ const toggles = redactSecrets(getFlagValue('--toggles', '仅需 @ 触发 / 如�
 const maxUrlLen = Math.max(400, Number(getFlagValue('--max-url-len', '4000')) || 4000);
 const asJson = args.includes('--json');
 
-const title = kind === 'module' ? `[模块] ${name}` : `[展示] ${name}`;
+const title = kind === 'plugin' ? `[插件] ${name}` : `[展示] ${name}`;
 
 const bodyLines =
-  kind === 'module'
+  kind === 'plugin'
     ? [
-        '> 🔒 发布前提醒：确认模块代码与文档中不含任何硬编码密钥、`local/secrets.json` 或真实群聊数据。',
+        '> 🔒 发布前提醒：确认插件代码与文档中不含任何硬编码密钥、`local/secrets.json` 或真实群聊数据。',
         '',
-        '### 模块名称与 ID',
+        '### 插件名称与 ID',
         name,
         '',
         '### 核心功能与适用场景',
         summary,
         '',
-        '### 模块仓库 / PR 链接',
+        '### 插件仓库 / PR 链接',
         repoUrl || '（请补充链接）',
         '',
         '### 需要群主打开的手机 QQ 权限开关',
         toggles,
         '',
         '### 一句话让 AI 帮你装进项目',
-        `请参考 ${repoUrl || '本帖链接'}，按照 modules/<id> 规范将这个模块接入我的 QQBot Starter 项目，并跑通 verify-project.mjs。`,
+        `请参考 ${repoUrl || '本帖链接'}，按照 plugins/<id>（qqbot-plugin.json）规范将这个插件接入我的 QQBot Starter 项目，并跑通 verify-project.mjs。`,
       ]
     : [
         '> 🔒 发布前提醒：发截图或链接前，确认不含 `AppSecret`、LLM API Key、或未经脱敏的群成员隐私 / 聊天正文。',

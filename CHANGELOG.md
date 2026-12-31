@@ -2,6 +2,18 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.3.0] - 2026-12-31
+
+### Changed
+- **统一 `plugins/` 目录命名与官方插件独立拆仓**：移除主仓 `modules/` 目录，统一为三层优先级 `plugins/<id>/`（自有源码/已 Eject）> `local/plugins/<id>/`（托管安装）> `packages/starter/plugins/<id>/`（内置系统插件），并保留旧版 `modules/` 静默只读兼容与升级保留；`group-summary` 等官方精选插件迁出至独立仓库 `WideLee/qqbot-expert-plugins`。
+- **Phase 3 内置系统插件清单化**：将 `builtin-analytics`、`builtin-conversations`、`builtin-events`、`builtin-schedules` 迁入 `packages/starter/plugins/builtin-*/`，自带标准 `qqbot-plugin.json`（`kind: "system"`），支持按需停用、查看清单与 `plugin:eject` 覆盖魔改；WebUI `SettingsPage` 接入 `settings-tab` 槽位，全部 4 类槽位按启停状态实时过滤。
+- **两层元数据规范与双 Topic 去中心化发现**：明确 Layer 1 `registry.json`（多插件仓库索引层，官方仓直读 + 社区 `topic:qqbot-expert-registry`）与 Layer 2 `qqbot-plugin.json`（单插件权威清单层，社区 `topic:qqbot-expert-plugin`），搜索结果按 `repo::subpath` 严格去重；明确启停开关实时生效无需重启、新增/更新/卸载/Eject 需重启生效。
+- **根目录补齐 `npm run verify` 与 `package-lock.json` 同步**：同步更新根 `package-lock.json`（`0.3.0` / `plugins/*`）并统一文档中的 npm `--` 参数分隔符与「插件」术语；全仓版本号与 `User-Agent` 升级至 `QQBotExpert/0.3.0`。
+
+### Fixed & Security
+- 加固 `plugin-cli.mjs` 与管理端接口：修复 `--json` 子进程输出污染、npm 依赖参数注入、`--query=` 搜索参数劫持、tarball 体积与条目上限（同时兼容 BSD/GNU `tar`）、符号链接越界、保留插件 ID（`search`/`install`/`system`，含 `scaffold` 校验）、系统插件 CLI 状态同步、`plugin:add` 防遮蔽自有源码、`plugin:remove` 恢复已 Eject 内置插件、`QQBOT_E2E_PLUGIN` 加载失败门禁、旧版 `/modules/*` 侧边栏高亮、`builtin-events` 跨组件更新告警及 `SettingsPage` Hooks 顺序；修复 `upgrade-base.mjs` 升级 `build` 脚本顺序与 `build:web` 缺失问题。
+- 扩充无头 E2E 回归测试至 13 项覆盖上述安全与生命周期路径。
+
 ## [0.2.3] - 2026-12-30
 
 ### Added

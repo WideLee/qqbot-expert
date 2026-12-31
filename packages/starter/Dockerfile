@@ -1,13 +1,13 @@
 # CloudBase CloudRun production image for QQBot Starter
-# Note: Only packages/ and modules/ are copied. Any third-party plugin under local/plugins/
-# must be ejected into modules/ (`npm run plugin:eject <id>`) before deploying.
+# Note: Only packages/ and plugins/ are copied. Any third-party plugin under local/plugins/
+# must be ejected into plugins/ (`npm run plugin:eject <id>`) before deploying.
 # The entire local/ directory (secrets.json, qqbot.db, local/plugins/) is strictly excluded.
 FROM node:22-slim AS builder
 WORKDIR /app
 
 COPY package.json tsconfig.base.json ./
 COPY packages ./packages
-COPY modules ./modules
+COPY plugins ./plugins
 RUN npm install
 RUN npm run build
 

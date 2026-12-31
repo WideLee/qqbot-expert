@@ -86,7 +86,7 @@
 ## 第 3 步：部署前安全自检与环境变量注入
 
 动手部署前，向用户一次性确认以下检查项：
-- [ ] **已 Eject 外部插件（必查）**：生产镜像只打包 `packages/` 与 `modules/`，整个 `local/`（含 `local/plugins/`、`secrets.json`、`qqbot.db`）100% 永不进镜像与 Git。若本地在 `local/plugins/` 安装了需要上线的插件，部署前先执行 `npm run plugin:eject <id>` 迁入 `modules/<id>/`；
+- [ ] **已 Eject 外部插件（必查）**：生产镜像只打包 `packages/` 与 `plugins/`，整个 `local/`（含 `local/plugins/`、`secrets.json`、`qqbot.db`）100% 永不进镜像与 Git。若本地在 `local/plugins/` 安装了需要上线的插件，部署前先执行 `npm run plugin:eject <id>` 迁入 `plugins/<id>/`；
 - [ ] 目标环境已完成实名认证并开通 CloudRun；
 - [ ] **公网管理端安全红线（必查）**：CloudRun 容器默认 `HOST=0.0.0.0`、`PUBLIC_ADMIN_UI=false`（此时**全部静态 WebUI 与 `/api/auth/*` 均返回 `403`**，仅暴露 `/webhook/qqbot` 与 `/api/health`；`ADMIN_ACCESS_TOKEN` 仅解锁非 `/api/auth/*` 的后端 API）。若确需在公网打开管理端，必须显式设 `PUBLIC_ADMIN_UI=true`（自动启用账号密码登录 + `HttpOnly` Cookie，可配 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 或首启随机密码；忘密码运行 `npm run admin:reset`），并建议设置 `TRUST_PROXY=true` 与 `COOKIE_SECURE=true`；
 - [ ] 监听端口 `8080` 与 `Dockerfile` 一致，健康检查路径为 `/api/health`；

@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  BarChart3,
   Bot,
   Bug,
-  CalendarClock,
   Copy,
   Download,
   ExternalLink,
@@ -13,7 +11,6 @@ import {
   LifeBuoy,
   Lock,
   LogOut,
-  MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,15 +19,17 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { AppButton, AppCard, AppDrawer, AppInput } from './components/index';
+import { AppButton, AppCard, AppDrawer, AppInput, PluginSlotsProvider } from './components/index';
 import { PluginErrorBoundary } from './components/PluginErrorBoundary';
-import { REGISTERED_MODULE_PAGES } from './modules/registry';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ConversationsPage } from './pages/ConversationsPage';
-import { EventsPage } from './pages/EventsPage';
+import {
+  REGISTERED_ANALYTICS_WIDGETS,
+  REGISTERED_MESSAGE_RENDERER_ENTRIES,
+  REGISTERED_MODULE_PAGES,
+  REGISTERED_OVERVIEW_WIDGETS,
+  REGISTERED_SETTINGS_TABS,
+} from './modules/registry';
 import { ModulesPage } from './pages/ModulesPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { SchedulesPage } from './pages/SchedulesPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 interface NavCounts {
@@ -52,7 +51,7 @@ export const App: React.FC = () => {
   const [counts, setCounts] = useState<NavCounts>({
     events: 0,
     conversations: 0,
-    modules: REGISTERED_MODULE_PAGES.length,
+    modules: REGISTERED_MODULE_PAGES.filter((p) => p.kind !== 'system').length,
     connected: false,
     mode: 'mock',
   });
@@ -178,6 +177,18 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('qqbot:unauthorized', onUnauthorized);
   }, []);
 
+  const navigate = (nextPath: string) => {
+    const normalized = nextPath === '/modules'
+      ? '/plugins'
+      : nextPath.startsWith('/modules/')
+        ? `/plugins/${nextPath.slice('/modules/'.length)}`
+        : nextPath;
+    if (normalized !== '/events') {
+      setSelectedEventId(null);
+    }
+    setRoute(normalized);
+  };
+
   const refreshCounts = () => {
     if (authChecking || (authEnabled && !authenticated)) return;
     void fetch('/api/overview')
@@ -203,14 +214,14 @@ export const App: React.FC = () => {
         setCounts({
           events: d.eventCounts?.total ?? 0,
           conversations: d.conversationCount ?? d.groupCount ?? 0,
-          modules: d.status?.mountedModules?.length ?? REGISTERED_MODULE_PAGES.length,
+          modules: d.status?.mountedModules?.length ?? REGISTERED_MODULE_PAGES.filter((p) => p.kind !== 'system').length,
           connected: Boolean(d.status?.connected),
           mode: d.status?.mode ?? 'mock',
         });
       })
       .catch(() => {});
 
-    void fetch('/api/modules')
+    void fetch('/api/plugins')
       .then((r) => (r.ok ? r.json() : null))
       .then((m: {
         items?: Array<{ id: string; enabled: boolean; loadState?: string }>;
@@ -638,23 +649,30 @@ export const App: React.FC = () => {
     );
   }
 
-  const allCoreNav: Array<{
+  const isPluginDisabled = (p: { id: string; kind: string }) =>
+    p.kind === 'system' ? disabledSystemPlugins.has(p.id) : disabledFeaturePlugins.has(p.id);
+
+  const coreNav: Array<{
     path: string;
     label: string;
     icon: React.ReactNode;
     count?: number;
-    systemPluginId?: string;
+    order: number;
   }> = [
-    { path: '/', label: '仪表盘', icon: <LayoutDashboard size={15} /> },
-    { path: '/analytics', label: '数据统计', icon: <BarChart3 size={15} />, systemPluginId: 'builtin-analytics' },
-    { path: '/conversations', label: '会话管理', icon: <MessageSquare size={15} />, count: counts.conversations, systemPluginId: 'builtin-conversations' },
-    { path: '/events', label: '事件与追踪', icon: <Activity size={15} />, count: counts.events, systemPluginId: 'builtin-events' },
-    { path: '/modules', label: '插件中心', icon: <Puzzle size={15} />, count: counts.modules },
-    { path: '/schedules', label: '定时任务', icon: <CalendarClock size={15} />, systemPluginId: 'builtin-schedules' },
-    { path: '/settings', label: '系统设置', icon: <Settings size={15} /> },
-  ];
-  const coreNav = allCoreNav.filter(
-    (item) => !item.systemPluginId || !disabledSystemPlugins.has(item.systemPluginId),
+    { path: '/', label: '仪表盘', icon: <LayoutDashboard size={15} />, order: 10 },
+    ...REGISTERED_MODULE_PAGES.filter((p) => p.group === 'main' && !isPluginDisabled(p)).map((p) => ({
+      path: p.path,
+      label: p.label,
+      icon: p.icon,
+      count: p.path === '/conversations' ? counts.conversations : p.path === '/events' ? counts.events : undefined,
+      order: p.order,
+    })),
+    { path: '/plugins', label: '插件中心', icon: <Puzzle size={15} />, count: counts.modules, order: 50 },
+    { path: '/settings', label: '系统设置', icon: <Settings size={15} />, order: 70 },
+  ].sort((a, b) => a.order - b.order);
+
+  const appPluginNav = REGISTERED_MODULE_PAGES.filter(
+    (p) => p.group !== 'main' && !isPluginDisabled(p),
   );
 
   const openEventDetail = (eventId: string) => {
@@ -662,31 +680,64 @@ export const App: React.FC = () => {
     setRoute('/events');
   };
 
-  const activeModule = REGISTERED_MODULE_PAGES.find((m) => m.path === route);
+  const activeModule = REGISTERED_MODULE_PAGES.find(
+    (m) =>
+      (m.path === route || m.path.replace(/^\/modules\//, '/plugins/') === route) &&
+      !isPluginDisabled(m),
+  );
+
+  const visibleOverviewWidgets = REGISTERED_OVERVIEW_WIDGETS.filter(
+    (w) => !isPluginDisabled({ id: w.pluginId, kind: w.pluginKind }),
+  );
+  const visibleAnalyticsWidgets = REGISTERED_ANALYTICS_WIDGETS.filter(
+    (w) => !isPluginDisabled({ id: w.pluginId, kind: w.pluginKind }),
+  );
+  const visibleMessageRenderers = REGISTERED_MESSAGE_RENDERER_ENTRIES
+    .filter((entry) => !isPluginDisabled({ id: entry.pluginId, kind: entry.pluginKind }))
+    .map((entry) => entry.spec);
+  const visibleSettingsTabs = REGISTERED_SETTINGS_TABS.filter(
+    (t) => !isPluginDisabled({ id: t.pluginId, kind: t.pluginKind }),
+  );
+
+  const hasAnalytics = !disabledSystemPlugins.has('builtin-analytics');
+  const hasEvents = !disabledSystemPlugins.has('builtin-events');
 
   const renderPage = () => {
     if (activeModule) {
       const ModComp = activeModule.component;
       return (
         <PluginErrorBoundary pluginId={activeModule.id}>
-          <ModComp onNavigate={setRoute} />
+          <ModComp
+            onNavigate={navigate}
+            onChanged={refreshCounts}
+            initialSelectedId={selectedEventId}
+            onClearSelectedId={() => setSelectedEventId(null)}
+          />
         </PluginErrorBoundary>
       );
     }
-    if (route === '/analytics' && !disabledSystemPlugins.has('builtin-analytics')) return <AnalyticsPage />;
-    if (route === '/conversations' && !disabledSystemPlugins.has('builtin-conversations')) return <ConversationsPage />;
-    if (route === '/events' && !disabledSystemPlugins.has('builtin-events')) {
-      return <EventsPage initialSelectedId={selectedEventId} onChanged={refreshCounts} />;
-    }
-    if (route === '/modules') return <ModulesPage onNavigate={setRoute} onChanged={refreshCounts} />;
-    if (route === '/schedules' && !disabledSystemPlugins.has('builtin-schedules')) {
-      return <SchedulesPage onChanged={refreshCounts} />;
-    }
+    if (route === '/plugins' || route === '/modules') return <ModulesPage onNavigate={navigate} onChanged={refreshCounts} />;
     if (route === '/settings') return <SettingsPage onChanged={refreshCounts} />;
-    return <OverviewPage onNavigate={setRoute} onSelectEvent={openEventDetail} />;
+    return (
+      <OverviewPage
+        onNavigate={navigate}
+        onSelectEvent={openEventDetail}
+        onChanged={refreshCounts}
+        hasAnalytics={hasAnalytics}
+        hasEvents={hasEvents}
+      />
+    );
   };
 
   return (
+    <PluginSlotsProvider
+      value={{
+        overviewWidgets: visibleOverviewWidgets,
+        analyticsWidgets: visibleAnalyticsWidgets,
+        messageRenderers: visibleMessageRenderers,
+        settingsTabs: visibleSettingsTabs,
+      }}
+    >
     <div className="app-shell">
       <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand">
@@ -708,8 +759,8 @@ export const App: React.FC = () => {
               key={item.path}
               type="button"
               title={collapsed ? item.label : undefined}
-              className={`sidebar-item ${route === item.path ? 'active' : ''}`}
-              onClick={() => setRoute(item.path)}
+              className={`sidebar-item ${route === item.path.replace(/^\/modules\//, '/plugins/') ? 'active' : ''}`}
+              onClick={() => navigate(item.path)}
             >
               <span className="sidebar-item-left">
                 {item.icon}
@@ -721,16 +772,16 @@ export const App: React.FC = () => {
             </button>
           ))}
 
-          {REGISTERED_MODULE_PAGES.some((m) => !disabledFeaturePlugins.has(m.id)) && (
+          {appPluginNav.length > 0 && (
             <>
               {!collapsed && <div className="sidebar-group-label">业务应用</div>}
-              {REGISTERED_MODULE_PAGES.filter((mod) => !disabledFeaturePlugins.has(mod.id)).map((mod) => (
+              {appPluginNav.map((mod) => (
                 <button
                   key={mod.id}
                   type="button"
                   title={collapsed ? mod.label : undefined}
-                  className={`sidebar-item ${route === mod.path ? 'active' : ''}`}
-                  onClick={() => setRoute(mod.path)}
+                  className={`sidebar-item ${route === mod.path.replace(/^\/modules\//, '/plugins/') ? 'active' : ''}`}
+                  onClick={() => navigate(mod.path)}
                 >
                   <span className="sidebar-item-left">
                     {mod.icon}
@@ -957,8 +1008,8 @@ export const App: React.FC = () => {
           </AppCard>
 
           <AppCard
-            title="晒机器人与分享模块（GitHub Discussions）"
-            description="在 Show & Tell 分类展示你做的机器人效果，或分享可复用的 modules/<id> 模块。"
+            title="晒机器人与分享插件（GitHub Discussions）"
+            description="在 Show & Tell 分类展示你做的机器人效果，或分享可复用的 plugins/<id> 插件。"
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               <AppButton
@@ -973,7 +1024,7 @@ export const App: React.FC = () => {
                 }
               >
                 <ExternalLink size={14} />
-                发布展示 / 分享模块
+                发布展示 / 分享插件
               </AppButton>
               <AppButton
                 variant="ghost"
@@ -1007,5 +1058,6 @@ export const App: React.FC = () => {
         </div>
       </AppDrawer>
     </div>
+    </PluginSlotsProvider>
   );
 };

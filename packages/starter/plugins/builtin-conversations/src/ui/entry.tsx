@@ -8,9 +8,9 @@ import {
   AppStatusBadge,
   SearchInput,
   TopBar,
-} from '../components/index';
-import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
-import { REGISTERED_MESSAGE_RENDERERS } from '../modules/registry';
+  usePluginSlots,
+} from '@/components/index';
+import { PluginErrorBoundary } from '@/components/PluginErrorBoundary';
 
 interface ConversationItem {
   sceneType: 'group' | 'c2c';
@@ -123,6 +123,7 @@ const Avatar: React.FC<{ name: string; src?: string; kind?: 'group' | 'c2c' | 'b
 };
 
 export const ConversationsPage: React.FC = () => {
+  const { messageRenderers } = usePluginSlots();
   const [filter, setFilter] = useState<(typeof FILTER_TABS)[number]['value']>('all');
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<ConversationItem[]>([]);
@@ -354,7 +355,7 @@ export const ConversationsPage: React.FC = () => {
                               </div>
                               <div className={`chat-bubble ${isBot ? 'bot' : 'user'}`}>
                                 {(() => {
-                                  const customRenderer = REGISTERED_MESSAGE_RENDERERS.find((r) => {
+                                  const customRenderer = messageRenderers.find((r) => {
                                     try {
                                       return r.match(m);
                                     } catch {
@@ -520,4 +521,10 @@ export const ConversationsPage: React.FC = () => {
       </div>
     </>
   );
+};
+
+export default {
+  navPages: {
+    '/conversations': ConversationsPage,
+  },
 };

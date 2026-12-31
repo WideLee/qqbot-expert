@@ -77,15 +77,18 @@ jobs:
           cp -R skills/qqbot-dev /tmp/standalone-skill
           node /tmp/standalone-skill/scripts/init-project.mjs --offline --dir /tmp/standalone-app
 
+          test ! -d /tmp/standalone-app/plugins/group-summary
           test ! -d /tmp/standalone-app/modules/group-summary
           (cd /tmp/standalone-app && npm run verify)
           (cd /tmp/standalone-app && npm run report:issue -- --json) | grep -q '"repo": "WideLee/qqbot-expert"'
 
-          mkdir -p /tmp/standalone-app/modules/demo /tmp/standalone-app/packages/starter/local
-          echo 'export const demo = 1;' > /tmp/standalone-app/modules/demo/index.ts
+          mkdir -p /tmp/standalone-app/plugins/demo /tmp/standalone-app/modules/legacy-demo /tmp/standalone-app/packages/starter/local
+          echo 'export const demo = 1;' > /tmp/standalone-app/plugins/demo/index.ts
+          echo 'export const legacy = 1;' > /tmp/standalone-app/modules/legacy-demo/index.ts
           echo '{"keep":true}' > /tmp/standalone-app/packages/starter/local/secrets.json
           node /tmp/standalone-skill/scripts/upgrade-base.mjs --offline --dir /tmp/standalone-app --skip-install
-          test -f /tmp/standalone-app/modules/demo/index.ts
+          test -f /tmp/standalone-app/plugins/demo/index.ts
+          test -f /tmp/standalone-app/modules/legacy-demo/index.ts
           grep -q '"keep":true' /tmp/standalone-app/packages/starter/local/secrets.json
           ls -d /tmp/standalone-app/.qqbot-backup-* >/dev/null
           rm -rf /tmp/standalone-skill /tmp/standalone-app

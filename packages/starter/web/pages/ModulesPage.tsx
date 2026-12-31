@@ -51,6 +51,8 @@ interface SystemPluginItem {
   path: string;
   icon: string;
   enabled: boolean;
+  source?: string;
+  ejected?: boolean;
 }
 
 interface SearchResultItem {
@@ -107,7 +109,7 @@ export const ModulesPage: React.FC<{
   const [busySpec, setBusySpec] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    void fetch('/api/modules')
+    void fetch('/api/plugins')
       .then((r) => r.json())
       .then((j: { items?: ModuleItem[]; systemPlugins?: SystemPluginItem[] }) => {
         setModules(j.items ?? []);
@@ -141,7 +143,7 @@ export const ModulesPage: React.FC<{
   }, [tab, searchResults.length, searching, runSearch]);
 
   const toggle = async (id: string, enabled: boolean) => {
-    await fetch(`/api/modules/${encodeURIComponent(id)}/toggle`, {
+    await fetch(`/api/plugins/${encodeURIComponent(id)}/toggle`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
@@ -175,7 +177,10 @@ export const ModulesPage: React.FC<{
       if (!res.ok || !data.ok) {
         setActionMsg({ tone: 'error', text: data.error || '安装失败，可在终端运行 npm run plugin:add 查看详情。' });
       } else {
-        setActionMsg({ tone: 'info', text: data.message || `已安装 ${trimmed}，请刷新页面或重启服务以加载新界面。` });
+        setActionMsg({
+          tone: 'info',
+          text: data.message || `已安装 ${trimmed}。请重启服务（npm run bot:restart -w @qqbot/starter）并刷新页面生效；启停开关无需重启。`,
+        });
         setCustomSpec('');
         load();
         onChanged?.();
@@ -200,7 +205,7 @@ export const ModulesPage: React.FC<{
       } else {
         setActionMsg({
           tone: 'info',
-          text: `已迁出至 ${data.ejectedTo ?? `modules/${id}`}，此后可在对话里交给 AI 自由魔改，部署上云也会保留。`,
+          text: `已迁出至 ${data.ejectedTo ?? `plugins/${id}`}，请重启服务（npm run bot:restart -w @qqbot/starter）生效；此后可自由魔改且部署上云自动保留。`,
         });
         load();
         onChanged?.();
@@ -212,10 +217,10 @@ export const ModulesPage: React.FC<{
     }
   };
 
-  const openExport = async (mod: ModuleItem) => {
-    const res = await fetch(`/api/modules/${encodeURIComponent(mod.id)}/export`);
+  const openExport = async (mod: { id: string; name: string }) => {
+    const res = await fetch(`/api/plugins/${encodeURIComponent(mod.id)}/export`);
     const data = (await res.json()) as ExportPayload;
-    setExporting({ mod, data });
+    setExporting({ mod: mod as ModuleItem, data });
   };
 
   return (
@@ -341,7 +346,9 @@ export const ModulesPage: React.FC<{
                   关闭后仅隐藏对应导航页；连接设置、管理员登录、插件中心与诊断能力始终保留在内核中。
                 </div>
                 <div className="modules-grid">
-                  {systemPlugins.map((sp) => (
+                  {systemPlugins.map((sp) => {
+                    const spSrcMeta = SOURCE_META[sp.source ?? 'builtin'] ?? SOURCE_META.builtin;
+                    return (
                     <div key={sp.id} className="module-card">
                       <div className="module-card-head">
                         <div className="module-card-identity">
@@ -363,16 +370,40 @@ export const ModulesPage: React.FC<{
                       </div>
                       <div className="module-desc">{sp.description}</div>
                       <div className="module-card-foot">
-                        <AppStatusBadge tone={sp.enabled ? 'success' : 'neutral'} label={sp.enabled ? '已启用' : '已隐藏'} />
-                        {sp.enabled && (
-                          <AppButton variant="outline" size="small" onClick={() => onNavigate(sp.path)}>
-                            打开
-                            <ArrowUpRight size={13} />
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <AppStatusBadge
+                            tone={sp.ejected ? 'success' : spSrcMeta.tone}
+                            label={sp.ejected ? `${spSrcMeta.label} · 已Eject` : spSrcMeta.label}
+                          />
+                          <AppStatusBadge tone={sp.enabled ? 'success' : 'neutral'} label={sp.enabled ? '已启用' : '已隐藏'} />
+                        </div>
+                        <div className="row-actions">
+                          {!sp.ejected && sp.source !== 'local' && (
+                            <AppButton
+                              variant="ghost"
+                              size="small"
+                              disabled={busySpec === sp.id}
+                              onClick={() => void handleEject(sp.id)}
+                            >
+                              <GitFork size={13} />
+                              Eject
+                            </AppButton>
+                          )}
+                          <AppButton variant="ghost" size="small" onClick={() => void openExport(sp)}>
+                            <Package size={13} />
+                            清单
                           </AppButton>
-                        )}
+                          {sp.enabled && (
+                            <AppButton variant="outline" size="small" onClick={() => onNavigate(sp.path)}>
+                              打开
+                              <ArrowUpRight size={13} />
+                            </AppButton>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -381,7 +412,7 @@ export const ModulesPage: React.FC<{
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <AppCard
               title="搜索官方与 GitHub 社区插件"
-              description="去中心化发现：官方插件来自 WideLee/qqbot-expert，社区插件来自带 topic:qqbot-expert-plugin 的 GitHub 仓库。"
+              description="去中心化发现：官方插件来自 WideLee/qqbot-expert-plugins，社区插件来自带 topic:qqbot-expert-plugin（单插件）或 topic:qqbot-expert-registry（插件合集仓）的 GitHub 仓库。"
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <form

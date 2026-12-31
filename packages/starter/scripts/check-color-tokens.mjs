@@ -68,12 +68,14 @@ if (failures.length > 0) {
 // Enforce zero hardcoded hex colors outside tokens.css
 const starterDir = path.resolve(import.meta.dirname, '..');
 const repoRoot = path.resolve(starterDir, '../..');
-const scanRoots = [path.join(starterDir, 'web')];
-const modulesDir = path.join(repoRoot, 'modules');
-if (fs.existsSync(modulesDir)) {
-  for (const mod of fs.readdirSync(modulesDir)) {
-    const uiDir = path.join(modulesDir, mod, 'src', 'ui');
-    if (fs.existsSync(uiDir)) scanRoots.push(uiDir);
+const scanRoots = [path.join(starterDir, 'web'), path.join(starterDir, 'plugins')];
+for (const containerName of ['plugins', 'modules']) {
+  const dir = path.join(repoRoot, containerName);
+  if (fs.existsSync(dir)) {
+    for (const mod of fs.readdirSync(dir)) {
+      const uiDir = path.join(dir, mod, 'src', 'ui');
+      if (fs.existsSync(uiDir)) scanRoots.push(uiDir);
+    }
   }
 }
 
@@ -83,6 +85,7 @@ const hexRe = /#[0-9a-fA-F]{3,8}\b/g;
 const varUseRe = /var\((--ds-[\w-]+)/g;
 function scanDir(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       scanDir(full);

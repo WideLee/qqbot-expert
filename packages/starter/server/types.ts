@@ -269,7 +269,7 @@ export interface ModuleRouteResponse {
 
 export interface ModuleRoute {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
-  path: string; // relative to /api/modules/<moduleId>, supports :param
+  path: string; // relative to /api/plugins/<pluginId> (legacy /api/modules/<moduleId> supported), supports :param
   handler(req: ModuleRouteRequest): Promise<ModuleRouteResponse> | ModuleRouteResponse;
 }
 
@@ -312,7 +312,8 @@ export type BuiltinSystemPluginId =
   | 'builtin-analytics'
   | 'builtin-conversations'
   | 'builtin-events'
-  | 'builtin-schedules';
+  | 'builtin-schedules'
+  | (string & {});
 
 export type PluginUiSlotName =
   | 'nav'
@@ -328,7 +329,7 @@ export interface PluginUiSlot {
   label?: string;
   title?: string;
   icon?: string;
-  group?: 'main' | 'modules' | 'system';
+  group?: 'main' | 'plugins' | 'modules' | 'system';
   order?: number;
 }
 
@@ -403,6 +404,8 @@ export interface SystemPluginInfo {
   path: string;
   icon: string;
   enabled: boolean;
+  source?: PluginSource;
+  ejected?: boolean;
 }
 
 export interface FailedPluginInfo {

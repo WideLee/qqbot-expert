@@ -3,11 +3,11 @@ import { listenStarterServer } from './index.js';
 import { loadDiscoveredPlugins } from './plugin-loader.js';
 
 async function main(): Promise<void> {
-  const { modules, failed } = await loadDiscoveredPlugins();
+  const { modules, systemPlugins, failed } = await loadDiscoveredPlugins();
   for (const f of failed) {
     console.warn(`[starter] Plugin "${f.id}" skipped (${f.source}): ${f.error}`);
   }
-  const runtime = new BotRuntime({ modules, failedPlugins: failed });
+  const runtime = new BotRuntime({ modules, systemPlugins, failedPlugins: failed });
   await runtime.start({ enableRealTimers: true });
 
   const port = Number(process.env.PORT ?? 3210);

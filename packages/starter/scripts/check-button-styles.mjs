@@ -3,6 +3,8 @@ import path from 'node:path';
 
 const scanRoots = [
   path.resolve(import.meta.dirname, '../web'),
+  path.resolve(import.meta.dirname, '../plugins'),
+  path.resolve(import.meta.dirname, '../../../plugins'),
   path.resolve(import.meta.dirname, '../../../modules'),
 ];
 

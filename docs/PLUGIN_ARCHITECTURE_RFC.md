@@ -1,9 +1,12 @@
 # RFC：QQBotExpert 可插拔微内核与去中心化插件生态设计
 
-- **状态**：Approved（4 项核心架构决策已确认，待分期实施）
-- **分支**：`feat/plugin-architecture-rfc`
-- **基线版本**：`v0.1.4`
+- **状态**：Implemented（Phase 1–3 已落地；持续演进中）
+- **当前分支**：`main`（已随 `v0.3.0` 合入）
+- **基线版本**：`v0.3.0`
 - **关联文档**：[ARCHITECTURE.md](ARCHITECTURE.md)、[WEBUI_DESIGN_SPEC.md](WEBUI_DESIGN_SPEC.md)、[AGENTS.md](../packages/starter/AGENTS.md)
+
+> [!NOTE]
+> 本文第 1–9.2 节保留了 Phase 1–2 评审时的原始设计上下文；Phase 3 落地后的最终演进决议（统一使用 `plugins/`、官方插件独立至 `WideLee/qqbot-expert-plugins`、Layer 1 `registry.json` + 双 Topic `qqbot-expert-registry`、启停/重启边界）以文末 **[9.3 后续演进更新](#93-后续演进更新phase-3-落地决议)** 为准。
 
 ---
 
@@ -103,7 +106,6 @@ flowchart TB
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/WideLee/qqbot-expert/main/docs/schemas/qqbot-plugin.schema.json",
   "id": "group-summary",
   "name": "群聊日报与总结海报",
   "version": "0.2.0",
@@ -111,7 +113,7 @@ flowchart TB
   "description": "自动汇总群聊精华、生成可分享 PNG 海报，并提供各群统计、定时任务、Token 消耗与 Prompt 配置管理页。",
   "author": "WideLee",
   "license": "MIT",
-  "homepage": "https://github.com/WideLee/qqbot-expert/tree/main/modules/group-summary",
+  "homepage": "https://github.com/WideLee/qqbot-expert-plugins/tree/main/plugins/group-summary",
   "compat": {
     "starter": ">=0.2.0",
     "sdk": ">=0.2.0",
@@ -481,10 +483,10 @@ export function createScopedSecretStore(
 
 | 现有页面 | 迁移后插件 ID | `kind` | 默认状态 | 可被社区替换/扩展的部分 |
 |---|---|---|---|---|
-| [AnalyticsPage.tsx](../packages/starter/web/pages/AnalyticsPage.tsx) | `builtin-analytics` | `system` | 启用 | 统计维度、`analytics-widget` 卡片、导出格式（CSV/飞书） |
-| [ConversationsPage.tsx](../packages/starter/web/pages/ConversationsPage.tsx) | `builtin-conversations` | `system` | 启用 | `message-renderer` 消息气泡渲染器（卡片/海报/音频）、测试对话栏 |
-| [EventsPage.tsx](../packages/starter/web/pages/EventsPage.tsx) | `builtin-events` | `system` | 启用 | 异常告警推送（飞书/钉钉/邮件）、日志归档导出 |
-| [SchedulesPage.tsx](../packages/starter/web/pages/SchedulesPage.tsx) | `builtin-schedules` | `system` | 启用 | Cron 表达式调度、执行历史与失败重试 |
+| [builtin-analytics](../packages/starter/plugins/builtin-analytics/src/ui/entry.tsx) | `builtin-analytics` | `system` | 启用 | 统计维度、`analytics-widget` 卡片、导出格式（CSV/飞书） |
+| [builtin-conversations](../packages/starter/plugins/builtin-conversations/src/ui/entry.tsx) | `builtin-conversations` | `system` | 启用 | `message-renderer` 消息气泡渲染器（卡片/海报/音频）、测试对话栏 |
+| [builtin-events](../packages/starter/plugins/builtin-events/src/ui/entry.tsx) | `builtin-events` | `system` | 启用 | 异常告警推送（飞书/钉钉/邮件）、日志归档导出 |
+| [builtin-schedules](../packages/starter/plugins/builtin-schedules/src/ui/entry.tsx) | `builtin-schedules` | `system` | 启用 | Cron 表达式调度、执行历史与失败重试 |
 | [OverviewPage.tsx](../packages/starter/web/pages/OverviewPage.tsx) | 保留在 Shell 核心 | — | 必选 | 开放 `overview-widget` 槽位承接各插件指标卡 |
 | [SettingsPage.tsx](../packages/starter/web/pages/SettingsPage.tsx) | 保留在 Shell 核心 | — | 必选 | 开放 `settings-tab` 槽位承接插件专属设置 |
 
@@ -503,7 +505,7 @@ export function createScopedSecretStore(
 
 ### 8.1 `skills/qqbot-dev/SKILL.md` 新增两条规则
 
-1. **阶段 1「复用优先」选择题**：完成轻量 Grill-Me 需求对焦后、进入编码前，Agent 顺手执行 `npm run plugin:search <关键词> --json`。若找到高匹配插件，用大白话给用户一道选择题：
+1. **阶段 1「复用优先」选择题**：完成轻量 Grill-Me 需求对焦后、进入编码前，Agent 顺手执行 `npm run plugin:search -- <关键词> --json`。若找到高匹配插件，用大白话给用户一道选择题：
    > *“找到一个现成插件『XXX』（来自官方 / 社区作者 xxx，Star N）：*
    > *A. 直接装现成的，马上就能用（推荐）*
    > *B. 装完顺手按你的想法二次改造（Eject）*
@@ -529,7 +531,7 @@ export function createScopedSecretStore(
 |---|---|---|---|
 | **Phase 1：插件微内核与安全底座** | `qqbot-plugin.json` 清单规范 + JSON Schema；`ScopedSecretStore` 严格白名单隔离；`beforeEvent` / `afterSend` / `services` 扩展钩子；后端动态 `plugin-loader.ts`；前端 `virtual:qqbot-plugins` Vite 虚拟模块；泛型化构建脚本；移除 `runtime.ts:229` 的 `group_summary_llm_api_key` 硬编码；`group-summary` 迁为首个标准清单插件 | `server/{types,secrets,runtime,plugin-loader,main,cli-e2e}.ts`、`web/vite.config.ts`、`web/App.tsx`、`modules/group-summary/qqbot-plugin.json`、`scripts/build-plugins.mjs` | 零手动改 `main.ts`/`registry.tsx` 即可加载新插件；单测验证越权读 `qqbot_app_secret` 必抛错；全量 `verify-project.mjs` 绿灯 |
 | **Phase 2：去中心化 CLI、WebUI 插件中心与 Skill** | `plugin-cli.mjs`（`search` / `add` / `list` / `update` / `remove` / `eject` / `scaffold`）；静态安全扫描 + `--ignore-scripts` + 失败回滚；`local/plugins.lock.json`；WebUI 升级插件中心页（含搜索与来源徽标）；`SKILL.md` + `references/plugin-ecosystem.md` + `init-project.mjs` 同步 | `skills/qqbot-dev/scripts/plugin-cli.mjs`、`server/index.ts`、`web/pages/ModulesPage.tsx`、`skills/qqbot-dev/SKILL.md`、`skills/qqbot-dev/references/plugin-ecosystem.md` | Mock/离线环境下 E2E 跑通本地目录安装 → E2E 门禁 → `eject` 至 `modules/` → 冲突覆盖 → `remove`；恶意清单/保留密钥/postinstall 被正确阻断 |
-| **Phase 3：管理端系统插件化与槽位开放** | 拆分 `builtin-analytics`、`builtin-conversations`、`builtin-events`、`builtin-schedules` 为内置系统插件；落地 `overview-widget`、`analytics-widget`、`message-renderer`、`settings-tab` 槽位与 React `ErrorBoundary` | `packages/starter/plugins/builtin-*`、`web/pages/{Overview,Analytics,Conversations,Events,Schedules,Settings}Page.tsx` | 停用任意系统插件后侧边栏自动隐藏、其他功能与登录不受影响；示例自定义 `message-renderer` 与 `overview-widget` 正常工作 |
+| **Phase 3：管理端系统插件化与槽位开放** | 拆分 `builtin-analytics`、`builtin-conversations`、`builtin-events`、`builtin-schedules` 为内置系统插件；落地 `overview-widget`、`analytics-widget`、`message-renderer`、`settings-tab` 槽位与 React `ErrorBoundary` | `packages/starter/plugins/builtin-*/src/ui/entry.tsx`、`web/pages/{Overview,Settings}Page.tsx`、`web/components/PluginSlotsContext.tsx` | 停用任意系统插件后侧边栏自动隐藏、其他功能与登录不受影响；示例自定义 `message-renderer` 与 `overview-widget` 正常工作 |
 
 ### 9.2 已确认架构决策（ADR 决议）
 
@@ -543,3 +545,10 @@ export function createScopedSecretStore(
    - 生产 Docker 镜像仅打包 `packages/` 与 `modules/`，**整个 `local/` 目录（含 `local/plugins/`、`local/secrets.json`、`local/qqbot.db`）100% 永不进镜像与 Git**；本地体验完毕准备正式上云时，由 `plugin:eject` 将插件固化到 `modules/`，保证线上构建完全确定、可审计、零敏感泄露。
 4. **内置系统插件停用护栏 → 4 个系统插件均可停用，必备底座留内核**
    - 统计、会话、事件流、定时中心 4 个内置系统插件均可按需停用或替换；QQ 连接与传输、管理员鉴权与登录、插件中心、`npm run doctor` 诊断接口等必备基础能力留在微内核中不可停用，确保后台永远可用、不会被锁死。
+
+### 9.3 后续演进更新（Phase 3 落地决议）
+
+1. **命名统一为 `plugins/`**：移除主仓 `modules/` 目录，统一为三层优先级：`plugins/<id>/`（自有源码/已 Eject）> `local/plugins/<id>/`（托管安装）> `packages/starter/plugins/<id>/`（内置系统插件）；老项目中的 `modules/<id>/` 仍保持静默只读兼容与升级保留。
+2. **两层插件元数据规范与双 Topic 发现**：多插件仓库根目录使用可选的 **`registry.json`** 作为发现加速索引层（官方仓 `WideLee/qqbot-expert-plugins` 与社区 Topic **`qqbot-expert-registry`** 仓库，搜索时自动展开并按 `repo + subpath` 去重）；每个插件根目录使用 **`qqbot-plugin.json`** 作为运行时加载与安全审计的权威依据（社区单插件仓使用 Topic **`qqbot-expert-plugin`**）。
+3. **官方插件独立仓库**：`group-summary` 等官方精选插件已迁出至独立仓库 [`WideLee/qqbot-expert-plugins`](https://github.com/WideLee/qqbot-expert-plugins) 迭代；主仓仅保留微内核与 4 个自带 `qqbot-plugin.json` 的内置系统插件（支持 `plugin:eject` 覆盖魔改）。
+4. **生命周期重启边界**：启用/停用开关实时生效无需重启；新增安装、更新、卸载与 Eject 需重启服务（`npm run bot:restart -w @qqbot/starter`）生效。

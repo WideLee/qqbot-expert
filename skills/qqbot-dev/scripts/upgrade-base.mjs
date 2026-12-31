@@ -48,7 +48,6 @@ const PRESERVED_FILES = [
   'packages/starter/server/main.ts',
   'packages/starter/server/cli-e2e.ts',
   'packages/starter/web/modules/registry.tsx',
-  'packages/starter/Dockerfile',
 ];
 const PROJECT_SCRIPTS = [
   '_qqbot-mini.mjs',
@@ -63,6 +62,7 @@ const PROJECT_SCRIPTS = [
 ];
 
 const PLUGIN_PACKAGE_SCRIPTS = {
+  'verify': 'node scripts/qqbot/scripts/verify-project.mjs',
   'admin:link': 'npm run admin:link -w @qqbot/starter',
   'build:plugins': 'node packages/starter/scripts/build-plugins.mjs',
   'plugin:search': 'node scripts/qqbot/scripts/plugin-cli.mjs search',
@@ -174,7 +174,7 @@ try {
   }
 
   console.log(`当前底座版本: ${currentMeta.ref} -> 目标版本: ${targetRef} (${sourceKind})`);
-  console.log('将严格保留: modules/、packages/starter/local/ 以及现有模块注册接线文件');
+  console.log('将严格保留: plugins/、旧版 modules/、packages/starter/local/ 以及现有自定义接线文件');
 
   if (dryRun) {
     console.log(`UPGRADE_DRY_RUN ${JSON.stringify({ dir: targetDir, from: currentMeta.ref, to: targetRef, sourceKind })}`);
@@ -202,7 +202,7 @@ try {
     const text = fs.readFileSync(abs, 'utf8');
     const hasLegacyCustomWiring =
       (rel.endsWith('main.ts') || rel.endsWith('cli-e2e.ts') || rel.endsWith('registry.tsx')) &&
-      /@qqbot\/module-|from\s+['"]\.\.\/\.\.\/\.\.\/\.\.\/modules\//.test(text);
+      /@qqbot\/module-|from\s+['"]\.\.\/\.\.\/\.\.\/\.\.\/(?:plugins|modules)\//.test(text);
     if (hasLegacyCustomWiring) {
       savedFiles.set(rel, Buffer.from(text, 'utf8'));
     }
@@ -239,20 +239,70 @@ try {
 
   const opsScriptsRefreshed = refreshProjectOpsScripts(targetDir, sourceDir);
 
-  // Merge missing plugin:* and build:plugins scripts into package.json safely
+  // Ensure plugins/.gitkeep exists for unified plugins/ convention
+  const pluginsDir = path.join(targetDir, 'plugins');
+  if (!fs.existsSync(pluginsDir)) {
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginsDir, '.gitkeep'), '', 'utf8');
+  }
+
+  // Sync .dockerignore and Dockerfile safely (warn if legacy modules/ exists)
+  const srcDockerIgnore = path.join(sourceDir, '.dockerignore');
+  const dstDockerIgnore = path.join(targetDir, '.dockerignore');
+  if (fs.existsSync(srcDockerIgnore) && !fs.existsSync(dstDockerIgnore)) {
+    fs.copyFileSync(srcDockerIgnore, dstDockerIgnore);
+  }
+  const hasLegacyModulesDir = fs.existsSync(path.join(targetDir, 'modules'));
+  for (const dfRel of ['Dockerfile', 'packages/starter/Dockerfile']) {
+    const srcDf = path.join(sourceDir, dfRel);
+    const dstDf = path.join(targetDir, dfRel);
+    if (!fs.existsSync(srcDf)) continue;
+    if (!fs.existsSync(dstDf)) {
+      fs.mkdirSync(path.dirname(dstDf), { recursive: true });
+      fs.copyFileSync(srcDf, dstDf);
+    } else if (/COPY\s+modules\b/.test(fs.readFileSync(dstDf, 'utf8'))) {
+      const bakTarget = path.join(backupDir, dfRel);
+      fs.mkdirSync(path.dirname(bakTarget), { recursive: true });
+      fs.copyFileSync(dstDf, bakTarget);
+      fs.copyFileSync(srcDf, dstDf);
+    }
+  }
+
+  // Merge missing workspaces, build script, and plugin:* scripts into package.json safely
   const rootPkgPath = path.join(targetDir, 'package.json');
   const addedScripts = [];
+  let pkgChanged = false;
   if (fs.existsSync(rootPkgPath)) {
     try {
       const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+      if (Array.isArray(rootPkg.workspaces)) {
+        if (!rootPkg.workspaces.includes('plugins/*')) {
+          rootPkg.workspaces.push('plugins/*');
+          pkgChanged = true;
+        }
+        if (hasLegacyModulesDir && !rootPkg.workspaces.includes('modules/*')) {
+          rootPkg.workspaces.push('modules/*');
+          pkgChanged = true;
+        }
+      }
       rootPkg.scripts = rootPkg.scripts && typeof rootPkg.scripts === 'object' ? rootPkg.scripts : {};
+      if (
+        typeof rootPkg.scripts.build === 'string' &&
+        (!rootPkg.scripts.build.includes('build-plugins.mjs') ||
+          !rootPkg.scripts.build.includes('build:web'))
+      ) {
+        rootPkg.scripts.build = 'npm run build -w @qqbot/sdk && npm run build -w @qqbot/starter && node packages/starter/scripts/build-plugins.mjs && npm run build:web -w @qqbot/starter';
+        addedScripts.push('build');
+        pkgChanged = true;
+      }
       for (const [k, v] of Object.entries(PLUGIN_PACKAGE_SCRIPTS)) {
         if (!rootPkg.scripts[k]) {
           rootPkg.scripts[k] = v;
           addedScripts.push(k);
+          pkgChanged = true;
         }
       }
-      if (addedScripts.length > 0) {
+      if (pkgChanged) {
         fs.writeFileSync(rootPkgPath, `${JSON.stringify(rootPkg, null, 2)}\n`, 'utf8');
       }
     } catch {
@@ -291,7 +341,10 @@ try {
     for (const rel of changedUpstreamFiles) console.log(`  - ${rel}`);
   }
   if (addedScripts.length > 0) {
-    console.log(`已自动补充插件管理脚本：${addedScripts.join(', ')}`);
+    console.log(`已自动补充/更新脚本：${addedScripts.join(', ')}`);
+  }
+  if (hasLegacyModulesDir) {
+    console.log('提示：检测到旧版 modules/ 目录已完整保留。正式部署 CloudRun 前，请将 modules/<id> 迁入 plugins/<id> 以确保进入生产镜像。');
   }
   console.log('建议立即运行构建与无头回归测试：npm run build && npm test && npm run test:e2e');
 } finally {

@@ -1,7 +1,7 @@
 {
   "name": "qqbot-expert",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "AI-native QQBot full-stack skill, universal SDK, WebUI starter, headless simulator, and community workflow.",
   "license": "MIT",
   "homepage": "https://github.com/WideLee/qqbot-expert#readme",
@@ -23,7 +23,7 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "modules/*"
+    "plugins/*"
   ],
   "engines": {
     "node": ">=22.5.0"
@@ -35,6 +35,7 @@
     "test:e2e": "node packages/starter/dist/server/cli-e2e.js",
     "ui:check-colors": "node packages/starter/scripts/check-color-tokens.mjs",
     "ui:check-buttons": "node packages/starter/scripts/check-button-styles.mjs",
+    "verify": "node skills/qqbot-dev/scripts/verify-project.mjs",
     "template:pack": "node scripts/pack-starter-template.mjs",
     "experts:sync": "node distributions/workbuddy/sync.mjs",
     "dev:starter": "npm run dev -w @qqbot/starter",

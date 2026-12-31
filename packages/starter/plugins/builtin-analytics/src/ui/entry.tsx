@@ -7,9 +7,9 @@ import {
   AppPillTabs,
   AppStatusBadge,
   TopBar,
-} from '../components/index';
-import { PluginErrorBoundary } from '../components/PluginErrorBoundary';
-import { REGISTERED_ANALYTICS_WIDGETS } from '../modules/registry';
+  usePluginSlots,
+} from '@/components/index';
+import { PluginErrorBoundary } from '@/components/PluginErrorBoundary';
 
 interface AnalyticsData {
   days: number;
@@ -142,6 +142,7 @@ const MessageTrendChart: React.FC<{ data: AnalyticsData['trend'] }> = ({ data })
 };
 
 export const AnalyticsPage: React.FC = () => {
+  const { analyticsWidgets } = usePluginSlots();
   const [range, setRange] = useState<(typeof RANGE_TABS)[number]['value']>('7');
   const [data, setData] = useState<AnalyticsData | null>(null);
 
@@ -376,7 +377,7 @@ export const AnalyticsPage: React.FC = () => {
           )}
         </AppCard>
 
-        {REGISTERED_ANALYTICS_WIDGETS.map((w) => {
+        {analyticsWidgets.map((w) => {
           const WidgetComp = w.component;
           return (
             <PluginErrorBoundary key={`${w.pluginId}:${w.widgetId}`} pluginId={w.pluginId}>
@@ -387,4 +388,10 @@ export const AnalyticsPage: React.FC = () => {
       </div>
     </>
   );
+};
+
+export default {
+  navPages: {
+    '/analytics': AnalyticsPage,
+  },
 };

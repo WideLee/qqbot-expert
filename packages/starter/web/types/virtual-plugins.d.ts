@@ -29,7 +29,7 @@ declare module 'virtual:qqbot-plugins' {
     label?: string;
     title?: string;
     icon?: string;
-    group?: 'main' | 'modules' | 'system';
+    group?: 'main' | 'plugins' | 'modules' | 'system';
     order?: number;
   }
 
@@ -40,8 +40,15 @@ declare module 'virtual:qqbot-plugins' {
     component: React.FC<{ message: ChatMessageLike }>;
   }
 
+  export interface PluginNavPageProps {
+    onNavigate?: (path: string) => void;
+    onChanged?: () => void;
+    initialSelectedId?: string | null;
+    onClearSelectedId?: () => void;
+  }
+
   export interface PluginWebEntry {
-    navPages?: Record<string, React.FC<{ onNavigate?: (path: string) => void }>>;
+    navPages?: Record<string, React.FC<PluginNavPageProps>>;
     widgets?: Record<string, React.FC<{ onNavigate?: (path: string) => void }>>;
     messageRenderers?: MessageRendererSpec[];
     settingsTabs?: Record<string, React.FC>;
