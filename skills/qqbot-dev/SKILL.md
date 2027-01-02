@@ -3,7 +3,7 @@ name: "qqbot-dev"
 description: "Build, test, debug, extend via pluggable plugins, and deploy QQBot applications end to end with a TypeScript full-stack starter, WebUI console, headless simulator, and optional CloudBase deployment. Designed for non-developers and developers alike."
 metadata:
   author: "QQBotExpert"
-  version: "0.3.0"
+  version: "0.3.1"
   standard: "agentskills.io"
   docs_baseline: "2026-12-25"
 ---
@@ -102,6 +102,7 @@ metadata:
 - **机器人交互与多插件路由**：
   - **高级交互按需启用（先确认再配置）**：内嵌按钮（`keyboard` + `replyInteraction` ACK）、`/` 快捷指令面板（`/v2/panels`）、单聊底部自定义菜单（`/v2/menu`）的完整代码范式与配额限制见 `references/interactive-features.md`。
   - **多插件路由与统一兜底帮助**：底座按 `priority` 升序执行 `beforeEvent` → `onEvent`；返回 `decision: 'replied'` 默认停止向后冒泡（可用 `stopPropagation` 覆盖），旁听 `recorded` 默认继续派发。插件应在 `qqbot-plugin.json` 中声明 `commands`、`buttonPrefix`（`<pluginId>:`）与 `helpSummary`——未命中时由**内核聚合所有已启用插件的指令统一回复一次帮助指引**（避免多插件兜底打架），且 `commands` 经用户确认后可直接复用同步至 `/` 快捷指令面板。
+  - **戳一戳事件（`message_type === 104`）**：无需额外 Intent，覆盖全部 3 个场景——单聊（`C2C_MESSAGE_CREATE`）、群仅 `@` 模式（`GROUP_AT_MESSAGE_CREATE`）、群全量模式（`GROUP_MESSAGE_CREATE`，**实测注意：全量模式下戳机器人本身也会改走 `GROUP_MESSAGE_CREATE` 且 `nudge.to.is_you === true`**）。内核已预解析 `event.nudge` 并在未处理时跳过兜底帮助；插件**务必统一用 `event.nudge?.isTargetingBot` 判定目标（切勿写死 `GROUP_AT_MESSAGE_CREATE`）**并走 `ReplySession` 被动回复，详情与代码范式见 `references/interactive-features.md`。
   - **回复优先级护栏（被动优先）**：响应用户消息/按钮/进群事件时**一律优先用 `ReplySession` 传 `msgId` / `eventId` 走被动回复**；仅在定时推送、后台触发或 `40034005` 过期降级时才走主动消息并配合 `callGracefully()`。
   - **指令型机器人兜底帮助（不要静默不回，也不要强行误匹配）**：在**单聊**与**群聊 `@机器人`**场景下，用户发了非预期内容（如 `hi`/`你好`、空内容、格式写错或未命中任何指令）时，不要什么都不回，也不要把日常寒暄硬解析成业务参数；统一回复一段简短友好的**帮助指引 + 2–3 个可直接复制的示例**（多插件场景优先靠 `qqbot-plugin.json` 声明交由内核聚合回复）。反之，在**群聊未 `@` 的全量旁听**场景下，未命中触发规则时保持静默，避免打扰群聊。
 

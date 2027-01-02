@@ -2,6 +2,17 @@
 
 本项目变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循语义化版本（SemVer）。
 
+## [0.3.1] - 2027-01-02
+
+### Added
+- **QQBot API v2 戳一戳事件（`message_type=104` / `nudge`）全栈支持**：
+  - **`@qqbot/sdk`**：补齐 `InboundMessageType`（`TEXT=0`、`ARK=3`、`PARALLEL=101`、`CHAT_HISTORY=102`、`REFERENCE=103`、`NUDGE=104`）、`MessageScene`、`ARKData`、`MsgElement`、`GroupMentionUser`、`C2CNudgeUser`/`GroupNudgeUser`、`NudgeInfo`/`C2CNudgeInfo`/`GroupNudgeInfo` 类型；新增 `isNudgeMessage`（严格 `=== 104` 并排除数组）与 `parseNudgeEvent`（含 `isTargetingBot` 统一判定及 `nudge.from`/`author` 合并兜底）；仿真器扩展 `injectC2CMessage`/`injectGroupMessage` 可选字段并新增 `injectC2CNudge`（支持 `toSelf`）与 `injectGroupNudge`（支持 `targetIsBot`、`isAt` 及群内自戳文案）。
+  - **`@qqbot/starter` 与 WebUI**：`IncomingBotEvent` 新增预解析字段 `nudge?: ParsedNudgeEvent`；入站归档准确写入实际 `msgType`（戳一戳为 `104`）与 `isAtBot`（群全量模式戳机器人亦标为 `true`），使用非空字符串守卫且不再将原始 `openid` 写入用户/成员 `nickname`；内核统一兜底帮助跳过戳一戳事件，未命中时安静记录为 `ignored`；会话页面新增基于语义令牌 `--ds-warning-bg`/`--ds-warning` 的 `戳一戳` 标签。
+  - **测试覆盖**：扩充 SDK 单测（14 项）与无头 E2E 回归（14 项），覆盖单聊戳机器人/戳自己、群仅 `@` 戳机器人、群全量模式戳机器人/成员互戳/戳其他机器人、严格 `message_type` 拒绝、无昵称不污染 `openid` 及兜底帮助排除。
+
+### Changed
+- **真机 3 种模式 / 4 个情形文档与 Skill 同步**：基于真实 QQ 联调验证更新 `SKILL.md`、`references/{interactive-features,api-endpoints-detail,qqbot-2026-api}.md`、`packages/starter/AGENTS.md` 与 `docs/ARCHITECTURE.md`，重点注明群聊全量模式（`recv_msg_setting: "all"`）下戳机器人本身会改走 `GROUP_MESSAGE_CREATE`（而非 `GROUP_AT_MESSAGE_CREATE`）且 `nudge.to.is_you === true`、单聊 `C2CNudgeUser` 无 `bot`/`is_you` 字段；全仓版本号与 `User-Agent` 升级至 `QQBotExpert/0.3.1`。
+
 ## [0.3.0] - 2026-12-31
 
 ### Changed

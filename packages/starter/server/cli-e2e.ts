@@ -1086,6 +1086,195 @@ async function main(): Promise<void> {
     }
   });
 
+  await runCase('core: poke/nudge (message_type=104) parsing, archiving & fallback-help exclusion', async () => {
+    const nudgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-nudge-e2e-'));
+    const seen: Array<{ eventType: string; scene?: string; isTargetingBot?: boolean; action?: string }> = [];
+    const nudgeRt = new BotRuntime({
+      dbPath: path.join(nudgeDir, 'nudge.db'),
+      mediaDir: path.join(nudgeDir, 'media'),
+      secretsPath: path.join(nudgeDir, 'secrets.json'),
+      useSimulator: true,
+      modules: [
+        {
+          id: 'nudge-handler',
+          name: 'NudgeHandler',
+          description: 'handles nudge events',
+          version: '0.1.0',
+          priority: 10,
+          nav: { path: '/modules/nudge-handler', label: 'Nudge', icon: 'Puzzle' },
+          manifest: {
+            id: 'nudge-handler',
+            name: 'NudgeHandler',
+            version: '0.1.0',
+            kind: 'feature',
+            description: 'nudge',
+            commands: [{ command: '/nudge-test', desc: '测试指令', scope: 'all' }],
+            helpSummary: '戳一戳测试',
+          },
+          setup: (ctx) => ({
+            onEvent: async (ev) => {
+              if (!ev.nudge) return null;
+              seen.push({
+                eventType: ev.eventType,
+                scene: ev.nudge.scene,
+                isTargetingBot: ev.nudge.isTargetingBot,
+                action: ev.nudge.action,
+              });
+              if (ev.nudge.isTargetingBot) {
+                const reply = ctx.getClient().createReplySession({
+                  scope: ev.nudge.scene,
+                  targetId: ev.nudge.scene === 'group' ? ev.nudge.groupOpenid! : ev.nudge.from.openid,
+                  msgId: ev.nudge.msgId,
+                });
+                const sent = await reply.text(`别戳啦，${ev.nudge.from.name}！`);
+                return { decision: 'replied', outboundMsgId: sent.id, summary: 'nudge replied' };
+              }
+              return null;
+            },
+          }),
+        },
+      ],
+    });
+    await nudgeRt.start({ enableRealTimers: false });
+    try {
+      // 1. C2C nudge targeting bot
+      const c2cMsgId = await nudgeRt.simulator.injectC2CNudge({ userOpenid: 'u_poke_1', username: '小华' });
+      const c2cMsgs = nudgeRt.storage.listMessages({ sceneType: 'c2c', sceneId: 'u_poke_1', limit: 10 });
+      const c2cInbound = c2cMsgs.find((m) => m.id === c2cMsgId);
+      assert.ok(c2cInbound);
+      assert.equal(c2cInbound.msgType, 104);
+      assert.equal(c2cInbound.isAtBot, true);
+      assert.equal(c2cInbound.content, '小华戳了戳你');
+      const c2cOut = nudgeRt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/users/u_poke_1/messages');
+      assert.equal(c2cOut.length, 1);
+      assert.equal((c2cOut[0].body as { msg_id?: string; msg_seq?: number }).msg_id, c2cMsgId);
+      assert.equal((c2cOut[0].body as { msg_seq?: number }).msg_seq, 1);
+
+      // 2. Group @ nudge targeting bot, Group full-mode nudge targeting bot, & Group full-mode nudge targeting another member
+      const grpBotMsgId = await nudgeRt.simulator.injectGroupNudge({
+        groupOpenid: 'g_poke_1',
+        memberOpenid: 'm_poke_1',
+        memberNickname: '群友A',
+      });
+      const grpFullBotMsgId = await nudgeRt.simulator.injectGroupNudge({
+        groupOpenid: 'g_poke_1',
+        memberOpenid: 'm_poke_1',
+        memberNickname: '群友A',
+        targetIsBot: true,
+        isAt: false,
+      });
+      const grpOtherMsgId = await nudgeRt.simulator.injectGroupNudge({
+        groupOpenid: 'g_poke_1',
+        memberOpenid: 'm_poke_1',
+        memberNickname: '群友A',
+        targetMemberOpenid: 'm_poke_2',
+        targetNickname: '群友B',
+        targetIsBot: false,
+      });
+      const grpMsgs = nudgeRt.storage.listMessages({ sceneType: 'group', sceneId: 'g_poke_1', limit: 10 });
+      const grpBotInbound = grpMsgs.find((m) => m.id === grpBotMsgId);
+      const grpFullBotInbound = grpMsgs.find((m) => m.id === grpFullBotMsgId);
+      const grpOtherInbound = grpMsgs.find((m) => m.id === grpOtherMsgId);
+      assert.ok(grpBotInbound && grpFullBotInbound && grpOtherInbound);
+      assert.equal(grpBotInbound.msgType, 104);
+      assert.equal(grpBotInbound.isAtBot, true);
+      assert.equal(grpFullBotInbound.msgType, 104);
+      assert.equal(grpFullBotInbound.isAtBot, true);
+      assert.equal(grpOtherInbound.msgType, 104);
+      assert.equal(grpOtherInbound.isAtBot, false);
+
+      assert.deepEqual(seen, [
+        { eventType: 'C2C_MESSAGE_CREATE', scene: 'c2c', isTargetingBot: true, action: '戳一戳' },
+        { eventType: 'GROUP_AT_MESSAGE_CREATE', scene: 'group', isTargetingBot: true, action: '戳一戳' },
+        { eventType: 'GROUP_MESSAGE_CREATE', scene: 'group', isTargetingBot: true, action: '戳一戳' },
+        { eventType: 'GROUP_MESSAGE_CREATE', scene: 'group', isTargetingBot: false, action: '戳一戳' },
+      ]);
+      const grpOut = nudgeRt.simulator.getOutboundCalls().filter((c) => c.path === '/v2/groups/g_poke_1/messages');
+      assert.equal(grpOut.length, 2);
+      assert.equal((grpOut[0].body as { msg_id?: string; msg_seq?: number }).msg_id, grpBotMsgId);
+      assert.equal((grpOut[0].body as { msg_seq?: number }).msg_seq, 1);
+      assert.equal((grpOut[1].body as { msg_id?: string; msg_seq?: number }).msg_id, grpFullBotMsgId);
+      assert.equal((grpOut[1].body as { msg_seq?: number }).msg_seq, 1);
+
+      // 2b. Missing display name must NOT persist raw openid as user nickname
+      const anonMsgId = await nudgeRt.simulator.transport.emit({
+        id: 'evt_anon_nudge',
+        op: 0,
+        s: 999,
+        t: 'C2C_MESSAGE_CREATE',
+        d: {
+          id: 'MSG_C2C_ANON_9999',
+          content: '',
+          timestamp: new Date().toISOString(),
+          author: { id: 'USER_RAW_9999', user_openid: 'USER_RAW_9999', username: '' },
+          message_type: 104,
+          nudge: {
+            from: { id: 'USER_RAW_9999', user_openid: 'USER_RAW_9999' },
+            to: { id: 'BOT_RAW_0001', user_openid: 'BOT_RAW_0001' },
+            action: '戳一戳',
+          },
+        },
+      }).then(() => 'MSG_C2C_ANON_9999');
+      const anonUser = nudgeRt.storage.getUser('USER_RAW_9999');
+      assert.ok(anonUser);
+      assert.notEqual(anonUser.nickname, 'USER_RAW_9999');
+      const anonMsg = nudgeRt.storage
+        .listMessages({ sceneType: 'c2c', sceneId: 'USER_RAW_9999', limit: 5 })
+        .find((m) => m.id === anonMsgId);
+      assert.ok(anonMsg);
+      assert.equal(anonMsg.msgType, 104);
+      assert.equal(anonMsg.content, '[戳一戳]');
+      assert.equal(anonMsg.senderName.includes('USER_RAW_9999'), false);
+    } finally {
+      await nudgeRt.stop();
+      fs.rmSync(nudgeDir, { recursive: true, force: true });
+    }
+
+    // 3. Unhandled C2C & Group @ nudge must NOT trigger core unified fallback help
+    const ignoreDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-nudge-ignore-'));
+    const ignoreRt = new BotRuntime({
+      dbPath: path.join(ignoreDir, 'ignore.db'),
+      mediaDir: path.join(ignoreDir, 'media'),
+      secretsPath: path.join(ignoreDir, 'secrets.json'),
+      useSimulator: true,
+      modules: [
+        {
+          id: 'help-only',
+          name: 'HelpOnly',
+          description: 'has commands but ignores nudge',
+          version: '0.1.0',
+          priority: 10,
+          nav: { path: '/modules/help-only', label: 'HelpOnly', icon: 'Puzzle' },
+          manifest: {
+            id: 'help-only',
+            name: 'HelpOnly',
+            version: '0.1.0',
+            kind: 'feature',
+            description: 'cmd plugin',
+            commands: [{ command: '/ping', desc: '测试连通性', scope: 'all' }],
+            helpSummary: '连通性测试',
+          },
+          setup: () => ({ onEvent: async () => null }),
+        },
+      ],
+    });
+    await ignoreRt.start({ enableRealTimers: false });
+    try {
+      await ignoreRt.simulator.injectC2CNudge({ userOpenid: 'u_ign_1', username: '小明' });
+      await ignoreRt.simulator.injectGroupNudge({ groupOpenid: 'g_ign_1', memberOpenid: 'm_ign_1', memberNickname: '小红' });
+      assert.equal(
+        ignoreRt.simulator.getOutboundCalls().filter((c) => c.path.endsWith('/messages')).length,
+        0,
+      );
+      const events = ignoreRt.storage.listEvents({ limit: 10 });
+      const ignoredNudges = events.filter((e) => e.decision === 'ignored' && e.summary.includes('[戳一戳]'));
+      assert.equal(ignoredNudges.length, 2);
+    } finally {
+      await ignoreRt.stop();
+      fs.rmSync(ignoreDir, { recursive: true, force: true });
+    }
+  });
+
   await runCase('core: AstrBot-style admin login, cookie auth, rate limit, password change & logout', async () => {
     const authDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-auth-e2e-'));
     const authRuntime = new BotRuntime({

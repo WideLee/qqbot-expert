@@ -1,7 +1,7 @@
 {
   "id": "builtin-events",
   "name": "事件与追踪",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "system",
   "description": "实时平台事件流、处理决策链、错误诊断与 trace_id 追踪。",
   "author": "QQBotExpert",

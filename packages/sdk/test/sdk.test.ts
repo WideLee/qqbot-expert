@@ -8,6 +8,7 @@ import {
   EventDeduplicator,
   GatewayOpCode,
   HeadlessSimulator,
+  InboundMessageType,
   MediaFileType,
   QQBotApiError,
   QQBotClient,
@@ -19,7 +20,9 @@ import {
   decryptQrBindSecret,
   diagnoseError,
   downloadAttachment,
+  isNudgeMessage,
   isRetryableError,
+  parseNudgeEvent,
   signWebhookMessage,
   startQrConnect,
   verifyWebhookSignature,
@@ -673,7 +676,7 @@ describe('@qqbot/sdk', () => {
   });
 
   it(`sends unified ${DEFAULT_USER_AGENT} User-Agent on HTTP, QR bind, download, and WebSocket`, async () => {
-    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.3.0');
+    assert.equal(DEFAULT_USER_AGENT, 'QQBotExpert/0.3.1');
     const seenUa: Array<{ url: string; ua: string | undefined }> = [];
     const mockFetch = async (url: string, init?: { headers?: Record<string, string> }) => {
       seenUa.push({ url, ua: init?.headers?.['User-Agent'] });
@@ -917,5 +920,215 @@ describe('@qqbot/sdk', () => {
     assert.ok(chRes.id);
     const dmRes = await client.sendDmMessage('guild_sim_1', { content: 'hello dm' });
     assert.ok(dmRes.id);
+  });
+
+  it('detects, parses, simulates, and passively replies to C2C and Group nudge (message_type=104) events', async () => {
+    assert.equal(InboundMessageType.NUDGE, 104);
+    assert.equal(isNudgeMessage(null), false);
+    assert.equal(isNudgeMessage([]), false);
+    assert.equal(isNudgeMessage({ message_type: 0, content: 'hi' }), false);
+    assert.equal(isNudgeMessage({ message_type: '104', content: 'str' }), false);
+    assert.equal(isNudgeMessage({ message_type: '', content: 'empty' }), false);
+    assert.equal(isNudgeMessage({ message_type: [104], content: 'arr' }), false);
+    assert.equal(isNudgeMessage({ content: 'no type' }), false);
+    assert.equal(parseNudgeEvent({ message_type: 0, content: 'hi' }), null);
+    assert.equal(parseNudgeEvent({ message_type: '104', content: 'str' }), null);
+    assert.equal(parseNudgeEvent({ content: 'plain text' }, 'C2C_MESSAGE_CREATE'), null);
+
+    // Direct parser checks matching official 2026-12-24 docs
+    const c2cBotNudge = parseNudgeEvent(
+      {
+        id: 'ROBOT1.0_c2c_1',
+        content: '小华戳了戳你',
+        timestamp: '2026-12-24T21:50:16+08:00',
+        author: { id: 'USER_OPENID', username: '小华', user_openid: 'USER_OPENID', union_openid: 'USER_UNION_OPENID' },
+        message_type: 104,
+        nudge: {
+          from: { id: 'USER_OPENID', username: '小华', user_openid: 'USER_OPENID', union_openid: 'USER_UNION_OPENID' },
+          to: { id: 'BOT_OPENID', username: '机器人123', user_openid: 'BOT_OPENID', union_openid: 'BOT_UNION_OPENID' },
+          action: '戳一戳',
+        },
+      },
+      'C2C_MESSAGE_CREATE',
+    );
+    assert.ok(c2cBotNudge);
+    assert.equal(c2cBotNudge.scene, 'c2c');
+    assert.equal(c2cBotNudge.msgId, 'ROBOT1.0_c2c_1');
+    assert.equal(c2cBotNudge.action, '戳一戳');
+    assert.equal(c2cBotNudge.isTargetingBot, true);
+    assert.equal(c2cBotNudge.from.name, '小华');
+    assert.equal(c2cBotNudge.to.openid, 'BOT_OPENID');
+
+    const c2cSelfNudge = parseNudgeEvent(
+      {
+        id: 'ROBOT1.0_c2c_self',
+        content: '小华戳了戳自己',
+        author: { id: 'USER_OPENID', username: '小华', user_openid: 'USER_OPENID' },
+        message_type: 104,
+        nudge: {
+          from: { id: 'USER_OPENID', username: '小华', user_openid: 'USER_OPENID' },
+          to: { id: 'USER_OPENID', username: '小华', user_openid: 'USER_OPENID' },
+          action: '戳一戳',
+        },
+      },
+      'C2C_MESSAGE_CREATE',
+    );
+    assert.ok(c2cSelfNudge);
+    assert.equal(c2cSelfNudge.isTargetingBot, false);
+
+    const grpBotNudge = parseNudgeEvent(
+      {
+        id: 'ROBOT1.0_grp_bot',
+        content: '小华戳了戳你',
+        group_openid: 'GROUP_OPENID',
+        union_group_openid: 'GROUP_UNION_OPENID',
+        author: { id: 'MEMBER_OPENID', username: '小华', member_openid: 'MEMBER_OPENID', member_nickname: '小华群昵称' },
+        message_type: 104,
+        nudge: {
+          from: { id: 'MEMBER_OPENID', username: '小华', member_openid: 'MEMBER_OPENID', member_nickname: '小华群昵称' },
+          to: {
+            id: 'BOT_MEMBER_OPENID',
+            username: '机器人123',
+            bot: true,
+            member_openid: 'BOT_MEMBER_OPENID',
+            is_you: true,
+            member_nickname: '机器人123',
+          },
+          action: '戳一戳',
+        },
+      },
+      'GROUP_AT_MESSAGE_CREATE',
+    );
+    assert.ok(grpBotNudge);
+    assert.equal(grpBotNudge.scene, 'group');
+    assert.equal(grpBotNudge.groupOpenid, 'GROUP_OPENID');
+    assert.equal(grpBotNudge.unionGroupOpenid, 'GROUP_UNION_OPENID');
+    assert.equal(grpBotNudge.isTargetingBot, true);
+    assert.equal(grpBotNudge.from.name, '小华群昵称');
+    assert.equal(grpBotNudge.to.isYou, true);
+
+    const grpOtherNudge = parseNudgeEvent(
+      {
+        id: 'ROBOT1.0_grp_other',
+        content: '小华戳了戳小红',
+        group_openid: 'GROUP_OPENID',
+        author: { id: 'MEMBER_OPENID', username: '小华', member_openid: 'MEMBER_OPENID' },
+        message_type: 104,
+        nudge: {
+          from: { id: 'MEMBER_OPENID', username: '小华', member_openid: 'MEMBER_OPENID' },
+          to: { id: 'OTHER_OPENID', username: '小红', member_openid: 'OTHER_OPENID', bot: false, is_you: false },
+          action: '戳一戳',
+        },
+      },
+      'GROUP_MESSAGE_CREATE',
+    );
+    assert.ok(grpOtherNudge);
+    assert.equal(grpOtherNudge.scene, 'group');
+    assert.equal(grpOtherNudge.isTargetingBot, false);
+    assert.equal(grpOtherNudge.to.isYou, false);
+
+    // Full-mode group bot poke arrives as GROUP_MESSAGE_CREATE with is_you: true
+    const grpFullBotNudge = parseNudgeEvent(
+      {
+        id: 'ROBOT1.0_grp_full_bot',
+        content: '小华戳了戳你',
+        group_openid: 'GROUP_OPENID',
+        author: { id: 'MEMBER_OPENID', username: '小华', member_openid: 'MEMBER_OPENID' },
+        message_type: 104,
+        nudge: {
+          from: { id: 'MEMBER_OPENID', member_openid: 'MEMBER_OPENID' },
+          to: { id: 'BOT_OPENID', member_openid: 'BOT_OPENID', bot: true, is_you: true },
+          action: '戳一戳',
+        },
+      },
+      'GROUP_MESSAGE_CREATE',
+    );
+    assert.ok(grpFullBotNudge);
+    assert.equal(grpFullBotNudge.scene, 'group');
+    assert.equal(grpFullBotNudge.isTargetingBot, true);
+    assert.equal(grpFullBotNudge.from.name, '小华');
+
+    // Poking another bot in the group must NOT match this bot when is_you: false
+    const grpOtherBotNudge = parseNudgeEvent(
+      {
+        id: 'ROBOT1.0_grp_other_bot',
+        content: '小华戳了戳别的Bot',
+        group_openid: 'GROUP_OPENID',
+        message_type: 104,
+        nudge: {
+          from: { id: 'MEMBER_OPENID', member_openid: 'MEMBER_OPENID' },
+          to: { id: 'OTHER_BOT_OPENID', member_openid: 'OTHER_BOT_OPENID', bot: true, is_you: false },
+          action: '戳一戳',
+        },
+      },
+      'GROUP_MESSAGE_CREATE',
+    );
+    assert.ok(grpOtherBotNudge);
+    assert.equal(grpOtherBotNudge.isTargetingBot, false);
+
+    // Missing nudge sub-object falls back to author & default action; omitting eventType infers group via group_openid
+    const minimalGroupNudge = parseNudgeEvent({
+      id: 'ROBOT1.0_min_grp',
+      group_openid: 'GROUP_MIN',
+      author: { id: 'M_1', member_openid: 'M_1', username: '阿花' },
+      message_type: 104,
+    });
+    assert.ok(minimalGroupNudge);
+    assert.equal(minimalGroupNudge.scene, 'group');
+    assert.equal(minimalGroupNudge.action, '戳一戳');
+    assert.equal(minimalGroupNudge.from.name, '阿花');
+    assert.equal(minimalGroupNudge.isTargetingBot, false);
+
+    // Simulator injection + passive ReplySession verification
+    const sim = new HeadlessSimulator();
+    const client = new QQBotClient({
+      appId: 'app_nudge',
+      clientSecret: 'sec_nudge',
+      fetchImpl: sim.createFetchImpl(),
+      now: () => sim.clock.now(),
+    });
+    const received: Array<{ eventType: string; msgType?: number; isTargetingBot: boolean }> = [];
+    await sim.transport.start(async (ev) => {
+      if (!ev.t || !isNudgeMessage(ev.d)) return;
+      const parsed = parseNudgeEvent(ev.d, ev.t);
+      assert.ok(parsed);
+      received.push({ eventType: ev.t, msgType: ev.d.message_type, isTargetingBot: parsed.isTargetingBot });
+      if (parsed.isTargetingBot) {
+        const reply = client.createReplySession({
+          scope: parsed.scene,
+          targetId: parsed.scene === 'group' ? parsed.groupOpenid! : parsed.from.openid,
+          msgId: parsed.msgId,
+        });
+        await reply.text(`收到${parsed.from.name}的${parsed.action}`);
+      }
+    });
+
+    const c2cId = await sim.injectC2CNudge({ userOpenid: 'u_n1', username: '小华' });
+    const c2cSelfId = await sim.injectC2CNudge({ userOpenid: 'u_n2', username: '小明', toSelf: true });
+    const grpBotId = await sim.injectGroupNudge({ groupOpenid: 'g_n1', memberOpenid: 'm_n1', memberNickname: '群友A' });
+    await sim.injectGroupNudge({
+      groupOpenid: 'g_n1',
+      memberOpenid: 'm_n1',
+      memberNickname: '群友A',
+      targetMemberOpenid: 'm_n2',
+      targetNickname: '群友B',
+      targetIsBot: false,
+    });
+    assert.ok(c2cId && c2cSelfId && grpBotId);
+    assert.deepEqual(received, [
+      { eventType: 'C2C_MESSAGE_CREATE', msgType: 104, isTargetingBot: true },
+      { eventType: 'C2C_MESSAGE_CREATE', msgType: 104, isTargetingBot: false },
+      { eventType: 'GROUP_AT_MESSAGE_CREATE', msgType: 104, isTargetingBot: true },
+      { eventType: 'GROUP_MESSAGE_CREATE', msgType: 104, isTargetingBot: false },
+    ]);
+
+    const outbound = sim.getOutboundCalls().filter((c) => c.path.endsWith('/messages'));
+    assert.equal(outbound.length, 2);
+    assert.equal(outbound[0].path, '/v2/users/u_n1/messages');
+    assert.equal((outbound[0].body as { msg_id?: string; msg_seq?: number }).msg_id, c2cId);
+    assert.equal((outbound[0].body as { msg_seq?: number }).msg_seq, 1);
+    assert.equal(outbound[1].path, '/v2/groups/g_n1/messages');
+    assert.equal((outbound[1].body as { msg_id?: string; msg_seq?: number }).msg_id, grpBotId);
+    assert.equal((outbound[1].body as { msg_seq?: number }).msg_seq, 1);
   });
 });

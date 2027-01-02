@@ -4,11 +4,17 @@ import { isRateLimitError, QQBotApiError } from './errors.js';
 import { DEFAULT_USER_AGENT } from './version.js';
 import {
   MediaFileType,
+  InboundMessageType,
+  type C2CMessageEventData,
+  type C2CNudgeInfo,
   type ChatScope,
   type FetchLike,
+  type GroupMessageEventData,
+  type GroupNudgeInfo,
   type KeyboardPayload,
   type MediaUploadSource,
   type MessageCard,
+  type QQBotEventType,
   type SendMessageResponse,
   type SuggestPrompt,
 } from './types.js';
@@ -446,5 +452,134 @@ export async function downloadAttachment(
   return {
     data,
     contentType: res.headers.get('content-type') ?? 'application/octet-stream',
+  };
+}
+
+export interface ParsedNudgeParticipant {
+  id: string;
+  openid: string;
+  name: string;
+  username?: string;
+  memberNickname?: string;
+  unionOpenid?: string;
+  bot?: boolean;
+  isYou?: boolean;
+}
+
+export interface ParsedNudgeEvent {
+  scene: ChatScope;
+  msgId: string;
+  groupOpenid?: string;
+  unionGroupOpenid?: string;
+  content: string;
+  action: string;
+  timestamp?: string;
+  from: ParsedNudgeParticipant;
+  to: ParsedNudgeParticipant;
+  isTargetingBot: boolean;
+  raw?: C2CNudgeInfo | GroupNudgeInfo;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function parseNudgeParticipant(raw: unknown): ParsedNudgeParticipant {
+  const obj = isPlainObject(raw) ? raw : {};
+  const memberOpenid = typeof obj.member_openid === 'string' ? obj.member_openid : '';
+  const userOpenid = typeof obj.user_openid === 'string' ? obj.user_openid : '';
+  const rawId = typeof obj.id === 'string' ? obj.id : '';
+  const openid = memberOpenid || userOpenid || rawId || '';
+  const id = rawId || openid;
+  const username = typeof obj.username === 'string' && obj.username.length > 0 ? obj.username : undefined;
+  const memberNickname =
+    typeof obj.member_nickname === 'string' && obj.member_nickname.length > 0 ? obj.member_nickname : undefined;
+  const nickname = typeof obj.nickname === 'string' && obj.nickname.length > 0 ? obj.nickname : undefined;
+  const unionOpenid = typeof obj.union_openid === 'string' ? obj.union_openid : undefined;
+  const bot = typeof obj.bot === 'boolean' ? obj.bot : undefined;
+  const isYou = typeof obj.is_you === 'boolean' ? obj.is_you : undefined;
+  const name = memberNickname || username || nickname || openid || id;
+  return {
+    id,
+    openid,
+    name,
+    ...(username !== undefined ? { username } : {}),
+    ...(memberNickname !== undefined ? { memberNickname } : {}),
+    ...(unionOpenid !== undefined ? { unionOpenid } : {}),
+    ...(bot !== undefined ? { bot } : {}),
+    ...(isYou !== undefined ? { isYou } : {}),
+  };
+}
+
+/**
+ * Checks whether an inbound message event payload is a QQBot poke/nudge event (`message_type === 104`).
+ */
+export function isNudgeMessage(
+  data: unknown,
+): data is (C2CMessageEventData | GroupMessageEventData) & { message_type: 104 } {
+  if (!isPlainObject(data)) return false;
+  return data.message_type === InboundMessageType.NUDGE;
+}
+
+/**
+ * Parses an inbound C2C or Group poke/nudge message (`message_type === 104`) into a normalized structure.
+ * Returns `null` for non-nudge messages.
+ */
+export function parseNudgeEvent(data: unknown, eventType?: QQBotEventType): ParsedNudgeEvent | null {
+  if (!isNudgeMessage(data)) return null;
+  const d = data as unknown as Record<string, unknown>;
+  const groupOpenid = typeof d.group_openid === 'string' && d.group_openid.length > 0 ? d.group_openid : undefined;
+  const scene: ChatScope =
+    groupOpenid || eventType === 'GROUP_AT_MESSAGE_CREATE' || eventType === 'GROUP_MESSAGE_CREATE' ? 'group' : 'c2c';
+  const rawNudge = isPlainObject(d.nudge) ? d.nudge : undefined;
+  const authorObj = isPlainObject(d.author) ? d.author : undefined;
+  const nudgeFromObj = isPlainObject(rawNudge?.from) ? rawNudge.from : undefined;
+  let fromSource: unknown = authorObj;
+  if (nudgeFromObj && authorObj) {
+    const merged: Record<string, unknown> = { ...authorObj };
+    for (const [k, v] of Object.entries(nudgeFromObj)) {
+      if (v !== undefined && v !== null && v !== '') {
+        merged[k] = v;
+      }
+    }
+    fromSource = merged;
+  } else if (nudgeFromObj) {
+    fromSource = nudgeFromObj;
+  }
+  const from = parseNudgeParticipant(fromSource);
+  const to = parseNudgeParticipant(rawNudge?.to);
+
+  let isTargetingBot: boolean;
+  if (typeof to.isYou === 'boolean') {
+    isTargetingBot = to.isYou;
+  } else if (scene === 'group') {
+    isTargetingBot = eventType === 'GROUP_AT_MESSAGE_CREATE' ? true : typeof to.bot === 'boolean' ? to.bot : false;
+  } else if (typeof to.bot === 'boolean') {
+    isTargetingBot = to.bot;
+  } else if (to.openid && from.openid) {
+    isTargetingBot = to.openid !== from.openid;
+  } else {
+    isTargetingBot = true;
+  }
+
+  const rawAction = typeof rawNudge?.action === 'string' ? rawNudge.action.trim() : '';
+  const action = rawAction || '戳一戳';
+  const content = typeof d.content === 'string' ? d.content : '';
+  const msgId = typeof d.id === 'string' ? d.id : '';
+  const unionGroupOpenid = typeof d.union_group_openid === 'string' ? d.union_group_openid : undefined;
+  const timestamp = typeof d.timestamp === 'string' ? d.timestamp : undefined;
+
+  return {
+    scene,
+    msgId,
+    ...(groupOpenid ? { groupOpenid } : {}),
+    ...(unionGroupOpenid ? { unionGroupOpenid } : {}),
+    content,
+    action,
+    ...(timestamp ? { timestamp } : {}),
+    from,
+    to,
+    isTargetingBot,
+    ...(rawNudge ? { raw: rawNudge as unknown as C2CNudgeInfo | GroupNudgeInfo } : {}),
   };
 }

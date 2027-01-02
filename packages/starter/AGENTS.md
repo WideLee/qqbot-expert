@@ -14,7 +14,7 @@
 - 可直接运行 `npm run plugin:scaffold -- <id>` 生成骨架，或通过 `npm run plugin:search / add / eject` 搜索安装官方仓（`WideLee/qqbot-expert-plugins`）与社区插件（详见 Skill 目录内的 `references/plugin-ecosystem.md`，仓内路径 `skills/qqbot-dev/references/plugin-ecosystem.md`）。
 - 密钥严格隔离：插件仅可读写在 `qqbot-plugin.json` `secrets` 白名单中声明的自有键；内核 `ScopedSecretStore` 硬阻断 `qqbot_app_secret`、`admin_session_secret`、`admin_password_hash`、`admin_access_token`。
 - 数据持久化统一走 `ctx.storage.getModuleKv/setModuleKv` 与 `insertModuleRecord/listModuleRecords`（使用模块 `id` 作命名空间）；媒体文件统一走 `ctx.media.save(...)`。
-- **多插件路由与兜底帮助**：底座按 `priority` 升序执行 `beforeEvent` → `onEvent`；返回 `decision: 'replied'` 默认停止向后续插件冒泡（可用 `stopPropagation?: boolean` 显式覆盖），旁听归档（`recorded`）默认继续往下派发。建议在 `qqbot-plugin.json` 中声明 `commands`、`buttonPrefix`（推荐 `<pluginId>:`）与 `helpSummary`，单聊（`C2C_MESSAGE_CREATE`）和群聊 `@机器人`（`GROUP_AT_MESSAGE_CREATE`）无人响应时由**内核聚合统一回复一条帮助指引**（避免多插件兜底打架），群聊非 `@` 全量旁听未命中时保持安静。
+- **多插件路由与兜底帮助**：底座按 `priority` 升序执行 `beforeEvent` → `onEvent`；返回 `decision: 'replied'` 默认停止向后续插件冒泡（可用 `stopPropagation?: boolean` 显式覆盖），旁听归档（`recorded`）默认继续往下派发。建议在 `qqbot-plugin.json` 中声明 `commands`、`buttonPrefix`（推荐 `<pluginId>:`）与 `helpSummary`，单聊（`C2C_MESSAGE_CREATE`）和群聊 `@机器人`（`GROUP_AT_MESSAGE_CREATE`）无人响应时由**内核聚合统一回复一条帮助指引**（避免多插件兜底打架），群聊非 `@` 全量旁听未命中及 **戳一戳（`message_type=104`，内核已预解析至 `event.nudge`）** 未命中时保持安静。**注意**：群全量模式（`all`）下戳机器人本身会走 `GROUP_MESSAGE_CREATE`（`event.nudge.isTargetingBot === true`），插件应统一判断 `event.nudge?.isTargetingBot`，切勿写死 `GROUP_AT_MESSAGE_CREATE`。
 - **回复被动优先**：响应用户消息、按钮回调、进群事件时一律优先用 `ReplySession` 传 `msgId` / `eventId` 走被动回复（无被动 ID 走主动消息时自动省略 `msg_seq`，仅定时/后台触发或 `40034005` 过期降级时才走主动消息并配合 `callGracefully()`）。
 
 ## 2. WebUI 视觉与组件规范

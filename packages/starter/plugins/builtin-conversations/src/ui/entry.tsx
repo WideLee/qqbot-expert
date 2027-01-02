@@ -349,6 +349,9 @@ export const ConversationsPage: React.FC = () => {
                                     {m.isAtBot ? '@机器人' : '群消息'}
                                   </span>
                                 )}
+                                {!isBot && m.msgType === 104 && (
+                                  <span className="chat-tag nudge">戳一戳</span>
+                                )}
                                 <span className="tabular-nums" style={{ color: 'var(--ds-icon-muted)' }}>
                                   {new Date(m.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
                                 </span>

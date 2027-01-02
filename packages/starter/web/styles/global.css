@@ -1196,6 +1196,11 @@ ol {
   color: var(--ds-accent);
 }
 
+.chat-tag.nudge {
+  background: var(--ds-warning-bg);
+  color: var(--ds-warning);
+}
+
 .chat-bubble {
   padding: 9px 12px;
   border-radius: 10px;

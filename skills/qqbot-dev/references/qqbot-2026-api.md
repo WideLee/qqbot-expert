@@ -73,6 +73,9 @@
   - `EventDeduplicator`（TTL 滑动去重）
   - `SlidingWindowRateLimiter`（按群/用户 QPM 保护）
   - `downloadAttachment`（HTTPS + SSRF 防护 + 大小限制）
+  - `InboundMessageType.NUDGE`（`104`）、`isNudgeMessage`、`parseNudgeEvent`（单聊/群聊戳一戳事件解析，含 `isTargetingBot` 判定）
+- **戳一戳事件（`message_type=104` + `nudge`）**：无需额外 Intent，真机已验证 3 个场景——单聊（`C2C_MESSAGE_CREATE`，`to` 无 `is_you`）、群仅 `@`（`GROUP_AT_MESSAGE_CREATE`，`to.is_you=true`）、群全量模式（`GROUP_MESSAGE_CREATE`，**戳机器人本身也改走 `GROUP_MESSAGE_CREATE` 且 `to.is_you=true`**）；插件统一判断 `event.nudge?.isTargetingBot`。
+- 仿真器：`HeadlessSimulator.injectC2CNudge` / `injectGroupNudge`（按官方 `message_type=104` + `nudge` 契约注入并自动登记被动回复窗口）。
 - 领域命名空间：`client.group.*`、`client.c2c.*`、`client.media.*`、`client.menu.*`、`client.guild.*`（同时保留所有顶层方法兼容）。
 
 ## 4. 错误码与重试白名单（必须按 `err_code` 判断，不要靠 `message`）

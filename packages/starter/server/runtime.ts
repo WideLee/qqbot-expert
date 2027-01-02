@@ -2,6 +2,9 @@ import path from 'node:path';
 import {
   EventDeduplicator,
   HeadlessSimulator,
+  InboundMessageType,
+  isNudgeMessage,
+  parseNudgeEvent,
   QQBotClient,
   WebhookTransport,
   WebSocketTransport,
@@ -745,47 +748,54 @@ export class BotRuntime {
     ) {
       return;
     }
+    const parsedNudge = parseNudgeEvent(data, eventType);
+    const inboundMsgType =
+      typeof data.message_type === 'number' && Number.isFinite(data.message_type)
+        ? data.message_type
+        : InboundMessageType.TEXT;
     const incoming: IncomingBotEvent = {
       eventId: payload.id,
       eventType,
       receivedAt: new Date(this.config.transportMode === 'mock' ? this.simulator.clock.now() : Date.now()).toISOString(),
       data,
+      ...(parsedNudge ? { nudge: parsedNudge } : {}),
     };
 
     // Update group state & basic observability automatically
     this.observability.applyPlatformLifecycle(eventType, data);
 
-    const sceneType: 'group' | 'c2c' | 'system' =
-      typeof data.group_openid === 'string'
-        ? 'group'
-        : typeof (data.author as Record<string, unknown> | undefined)?.user_openid === 'string' ||
-            typeof data.user_openid === 'string'
-          ? 'c2c'
-          : 'system';
-    const sceneId =
-      typeof data.group_openid === 'string'
-        ? data.group_openid
-        : typeof (data.author as Record<string, unknown> | undefined)?.user_openid === 'string'
-          ? String((data.author as Record<string, unknown>).user_openid)
-          : typeof data.user_openid === 'string'
-            ? data.user_openid
-            : undefined;
     const author = (data.author as Record<string, unknown> | undefined) ?? {};
+    const nonEmptyStr = (v: unknown): string | undefined =>
+      typeof v === 'string' && v.trim().length > 0 ? v : undefined;
+    const dataGroupOpenid = nonEmptyStr(data.group_openid);
+    const authorUserOpenid = nonEmptyStr(author.user_openid);
+    const dataUserOpenid = nonEmptyStr(data.user_openid);
+    const sceneType: 'group' | 'c2c' | 'system' = dataGroupOpenid
+      ? 'group'
+      : authorUserOpenid || dataUserOpenid || parsedNudge?.scene === 'c2c'
+        ? 'c2c'
+        : 'system';
+    const sceneId =
+      dataGroupOpenid ??
+      authorUserOpenid ??
+      dataUserOpenid ??
+      (parsedNudge?.scene === 'c2c' && parsedNudge.from.openid ? parsedNudge.from.openid : undefined);
     const actorName =
-      typeof author.member_nickname === 'string'
-        ? author.member_nickname
-        : typeof author.username === 'string'
-          ? author.username
-          : typeof author.nickname === 'string'
-            ? author.nickname
-            : typeof data.op_member_openid === 'string'
-              ? data.op_member_openid
-              : undefined;
+      nonEmptyStr(author.member_nickname) ??
+      nonEmptyStr(author.username) ??
+      nonEmptyStr(author.nickname) ??
+      nonEmptyStr(data.op_member_openid) ??
+      (parsedNudge?.from.name || undefined);
 
     const rawContent = typeof data.content === 'string' ? data.content.trim() : '';
-    const defaultSummary = rawContent
-      ? `${eventType}: ${rawContent.slice(0, 80)}`
-      : `${eventType}`;
+    const fallbackNudgeText = parsedNudge
+      ? [parsedNudge.from.name, parsedNudge.action, parsedNudge.to.name].filter(Boolean).join('')
+      : '';
+    const defaultSummary = parsedNudge
+      ? `${eventType} [${parsedNudge.action}]: ${(rawContent || fallbackNudgeText || parsedNudge.action).slice(0, 80)}`
+      : rawContent
+        ? `${eventType}: ${rawContent.slice(0, 80)}`
+        : `${eventType}`;
 
     // Archive inbound messages, users, members, and kick off non-blocking profile sync
     const nowIso = incoming.receivedAt;
@@ -816,15 +826,14 @@ export class BotRuntime {
         });
       }
     } else if (eventType === 'C2C_MESSAGE_CREATE') {
-      const uid = typeof author.user_openid === 'string' ? author.user_openid : '';
+      const uid = authorUserOpenid ?? (parsedNudge?.from.openid || '');
       if (uid) {
         const existingUser = this.storage.getUser(uid);
         const nick =
-          typeof author.username === 'string'
-            ? author.username
-            : typeof author.nickname === 'string'
-              ? author.nickname
-              : undefined;
+          nonEmptyStr(author.username) ??
+          nonEmptyStr(author.nickname) ??
+          nonEmptyStr(parsedNudge?.from.username) ??
+          undefined;
         const avatar = typeof author.avatar === 'string' ? author.avatar : undefined;
         this.storage.upsertUser({
           userOpenid: uid,
@@ -844,8 +853,8 @@ export class BotRuntime {
           senderName: nick ?? existingUser?.nickname ?? `用户 ${uid.slice(-4)}`,
           senderAvatar: avatar ?? existingUser?.avatar,
           isAtBot: true,
-          msgType: 0,
-          content: rawContent || '（非文本消息）',
+          msgType: inboundMsgType,
+          content: rawContent || (parsedNudge ? `[${parsedNudge.action}]` : '（非文本消息）'),
           createdAt: nowIso,
         });
         if (!nick || !avatar || !existingUser?.syncedAt) {
@@ -853,16 +862,16 @@ export class BotRuntime {
         }
       }
     } else if (eventType === 'GROUP_MESSAGE_CREATE' || eventType === 'GROUP_AT_MESSAGE_CREATE') {
-      const gid = typeof data.group_openid === 'string' ? data.group_openid : '';
-      const mid = typeof author.member_openid === 'string' ? author.member_openid : '';
+      const gid = dataGroupOpenid ?? '';
+      const mid = nonEmptyStr(author.member_openid) ?? (parsedNudge?.from.openid || '');
       if (gid && mid) {
         const existingMem = this.storage.listGroupMembers(gid).find((m) => m.memberOpenid === mid);
         const nick =
-          typeof author.member_nickname === 'string'
-            ? author.member_nickname
-            : typeof author.username === 'string'
-              ? author.username
-              : undefined;
+          nonEmptyStr(author.member_nickname) ??
+          nonEmptyStr(author.username) ??
+          nonEmptyStr(parsedNudge?.from.memberNickname) ??
+          nonEmptyStr(parsedNudge?.from.username) ??
+          undefined;
         const avatar = typeof author.avatar === 'string' ? author.avatar : undefined;
         this.storage.upsertGroupMember({
           groupOpenid: gid,
@@ -882,9 +891,9 @@ export class BotRuntime {
           senderId: mid,
           senderName: nick ?? existingMem?.nickname ?? `成员 ${mid.slice(-4)}`,
           senderAvatar: avatar ?? existingMem?.avatar,
-          isAtBot: eventType === 'GROUP_AT_MESSAGE_CREATE',
-          msgType: 0,
-          content: rawContent || '（非文本消息）',
+          isAtBot: eventType === 'GROUP_AT_MESSAGE_CREATE' || Boolean(parsedNudge?.isTargetingBot),
+          msgType: inboundMsgType,
+          content: rawContent || (parsedNudge ? `[${parsedNudge.action}]` : '（非文本消息）'),
           createdAt: nowIso,
         });
       }
@@ -1008,11 +1017,13 @@ export class BotRuntime {
       }
     }
 
-    // 3. Core unified fallback help for unmatched direct messages / group @mentions
+    // 3. Core unified fallback help for unmatched direct messages / group @mentions (skip nudge events)
     if (
       !replied &&
       !stopped &&
       !suppressFallbackHelp &&
+      !currentEvent.nudge &&
+      !isNudgeMessage(currentEvent.data) &&
       (eventType === 'C2C_MESSAGE_CREATE' || eventType === 'GROUP_AT_MESSAGE_CREATE') &&
       (sceneType === 'c2c' || sceneType === 'group') &&
       sceneId

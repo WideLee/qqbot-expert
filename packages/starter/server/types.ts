@@ -1,4 +1,4 @@
-import type { GroupAdminPermissions, HeadlessSimulator, QQBotClient, QQBotEventType, QQBotTransportMode } from '@qqbot/sdk';
+import type { GroupAdminPermissions, HeadlessSimulator, ParsedNudgeEvent, QQBotClient, QQBotEventType, QQBotTransportMode } from '@qqbot/sdk';
 
 export type EventCategory = 'platform' | 'business';
 export type EventDecision = 'replied' | 'ignored' | 'degraded' | 'failed' | 'recorded';
@@ -303,6 +303,7 @@ export interface IncomingBotEvent {
   eventType: QQBotEventType;
   receivedAt: string;
   data: Record<string, unknown>;
+  nudge?: ParsedNudgeEvent;
 }
 
 export type PluginKind = 'system' | 'middleware' | 'provider' | 'feature';

@@ -1,7 +1,7 @@
 {
   "id": "builtin-conversations",
   "name": "会话管理",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "system",
   "description": "单聊/群聊对话记录、成员列表与资料异步同步页面。",
   "author": "QQBotExpert",

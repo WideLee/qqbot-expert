@@ -1,7 +1,7 @@
 {
   "id": "builtin-schedules",
   "name": "定时任务",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "system",
   "description": "各插件注册的定时任务总览与手动触发入口。",
   "author": "QQBotExpert",

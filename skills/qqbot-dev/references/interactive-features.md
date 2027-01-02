@@ -218,3 +218,40 @@ Starter 内核（`BotRuntime`）按以下确定性顺序分发每一条入站事
 2. **主动消息不附带多余 `msg_seq`**：`ReplySession.anchorFields()` 在既无 `msgId` 也无 `eventId` 时返回空对象 `{}`，避免把被动参数混入主动发送。
 3. **何时才用主动消息**：仅限**定时推送、后台告警/异步通知**，或被动回复窗口过期（`40034005`）需降级时；所有主动发送务必包裹 `client.callGracefully()`，对 `40034105`（群主动发言未开）/ `40054013`（用户关闭主动消息）做柔性降级。
 
+---
+
+## 8. 戳一戳事件（Nudge，`message_type === 104`）
+
+QQBot API v2 会把单聊/群聊戳一戳包装在既有消息事件中下发（无需额外订阅新 Intent），特征为 `message_type === 104`、`content` 为戳一戳文案，且携带 `nudge.{ from, to, action }`。
+
+### 3 种模式 / 4 个实测情形（2027-01-02 真机实测验证）
+
+| 场景 | 实际推送事件 | `nudge.to` 特征 | `isTargetingBot` 判定方式 |
+|---|---|---|---|
+| 单聊戳机器人 | `C2C_MESSAGE_CREATE` | **无 `is_you` / `bot` 字段** | `to.openid !== from.openid` |
+| 群仅 `@` 模式（`only_mention`）戳机器人 | `GROUP_AT_MESSAGE_CREATE` | `bot: true, is_you: true` | 优先取 `to.is_you`（`true`） |
+| 群全量模式（`all`）戳机器人 | **`GROUP_MESSAGE_CREATE`（不是 `GROUP_AT_MESSAGE_CREATE`！）** | `bot: true, is_you: true` | 优先取 `to.is_you`（`true`） |
+| 群全量模式（`all`）成员互戳 | `GROUP_MESSAGE_CREATE` | `is_you: false` | 优先取 `to.is_you`（`false`） |
+
+- **SDK 工具**：`InboundMessageType.NUDGE`（`104`）、`isNudgeMessage(data)`、`parseNudgeEvent(data, eventType)`。
+- **Starter 运行时**：`IncomingBotEvent` 已预解析 `event.nudge?: ParsedNudgeEvent`；未处理的戳一戳事件**不会触发内核统一兜底帮助**（记录为 `ignored`），并在会话记录中以 `msgType: 104` 归档及展示「戳一戳」标签（群全量模式下戳机器人时 `isAtBot` 也会标为 `true`）。
+- **核心避坑**：
+  1. **切勿写死 `eventType === 'GROUP_AT_MESSAGE_CREATE'`** —— 群开启「接收所有消息」（`recv_msg_setting: "all"`）后，戳机器人本身会改走 `GROUP_MESSAGE_CREATE`，必须统一判断 `ev.nudge?.isTargetingBot`；
+  2. 支持全量群聊模式的插件请在 `qqbot-plugin.json` 的 `capabilities.optional` 中声明 `GROUP_MESSAGE_CREATE`；
+  3. 成员互戳或单聊戳自己时 `isTargetingBot` 为 `false`，返回 `null` 或 `recorded` 以免误打扰。
+
+```ts
+onEvent: async (ev) => {
+  if (!ev.nudge || !ev.nudge.isTargetingBot) return null;
+  const reply = ctx.getClient().createReplySession({
+    scope: ev.nudge.scene,
+    targetId: ev.nudge.scene === 'group' ? ev.nudge.groupOpenid! : ev.nudge.from.openid,
+    msgId: ev.nudge.msgId,
+  });
+  const sent = await reply.text(`别戳啦，${ev.nudge.from.name}！`);
+  return { decision: 'replied', outboundMsgId: sent.id, summary: '回复戳一戳' };
+}
+```
+
+- **无头仿真测试**：`simulator.injectC2CNudge(...)`（支持 `toSelf`）与 `simulator.injectGroupNudge(...)`（支持 `targetIsBot: true | false` 以及 `isAt: false` 模拟群全量模式戳机器人）。
+

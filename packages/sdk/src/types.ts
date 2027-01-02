@@ -106,6 +106,75 @@ export interface MessageAttachment {
   asr_refer_text?: string;
 }
 
+export const InboundMessageType = {
+  TEXT: 0,
+  ARK: 3,
+  PARALLEL: 101,
+  CHAT_HISTORY: 102,
+  REFERENCE: 103,
+  NUDGE: 104,
+} as const;
+
+export type InboundMessageTypeValue = (typeof InboundMessageType)[keyof typeof InboundMessageType];
+
+export interface MessageScene {
+  source?: string;
+  ext?: string[];
+}
+
+export interface ARKData {
+  prompt?: string;
+  ark_type?: string;
+  ark_name?: string;
+  fields?: Record<string, unknown>;
+}
+
+export interface MsgElement {
+  msg_idx?: string;
+  message_type?: number;
+  content?: string;
+  attachments?: MessageAttachment[];
+  ark_data?: ARKData;
+  msg_elements?: MsgElement[];
+}
+
+export interface GroupMentionUser {
+  id?: string;
+  username?: string;
+  bot?: boolean;
+  member_openid?: string;
+  member_role?: 'member' | 'owner' | 'admin' | string;
+  is_you?: boolean;
+  scope?: 'all' | 'single' | string;
+  member_nickname?: string;
+}
+
+export interface C2CNudgeUser {
+  id: string;
+  username?: string;
+  user_openid: string;
+  union_openid?: string;
+}
+
+export interface GroupNudgeUser {
+  id: string;
+  username?: string;
+  member_openid: string;
+  member_nickname?: string;
+  union_openid?: string;
+  bot?: boolean;
+  is_you?: boolean;
+}
+
+export interface NudgeInfo<TUser = C2CNudgeUser | GroupNudgeUser> {
+  from: TUser;
+  to: TUser;
+  action: string;
+}
+
+export type C2CNudgeInfo = NudgeInfo<C2CNudgeUser>;
+export type GroupNudgeInfo = NudgeInfo<GroupNudgeUser>;
+
 export interface GroupMessageEventData {
   id: string;
   content: string;
@@ -124,12 +193,13 @@ export interface GroupMessageEventData {
     union_openid?: string;
   };
   attachments?: MessageAttachment[];
+  mentions?: GroupMentionUser[];
   ark_type?: string;
+  ark_data?: ARKData;
+  msg_elements?: MsgElement[];
   message_type?: number;
-  message_scene?: {
-    source?: string;
-    ext?: string[];
-  };
+  message_scene?: MessageScene;
+  nudge?: GroupNudgeInfo;
 }
 
 export interface C2CMessageEventData {
@@ -142,10 +212,16 @@ export interface C2CMessageEventData {
     username?: string;
     nickname?: string;
     avatar?: string;
+    bot?: boolean;
     union_openid?: string;
   };
   attachments?: MessageAttachment[];
   ark_type?: string;
+  ark_data?: ARKData;
+  msg_elements?: MsgElement[];
+  message_type?: number;
+  message_scene?: MessageScene;
+  nudge?: C2CNudgeInfo;
 }
 
 export interface InteractionEventData {

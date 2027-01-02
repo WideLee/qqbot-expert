@@ -29,7 +29,7 @@ function resolveFrameworkVersion() {
       // fallback below
     }
   }
-  return '0.3.0';
+  return '0.3.1';
 }
 
 export const QQBOT_EXPERT_VERSION = resolveFrameworkVersion();

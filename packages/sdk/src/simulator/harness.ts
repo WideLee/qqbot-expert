@@ -2,17 +2,21 @@ import crypto, { randomUUID } from 'node:crypto';
 import { MockTransport } from '../transports/mock.js';
 import {
   GatewayOpCode,
+  InboundMessageType,
   type C2CMessageEventData,
+  type C2CNudgeInfo,
   type FetchLike,
   type FetchLikeResponse,
   type GatewayPayload,
   type GroupLifecycleEventData,
   type GroupMemberItem,
   type GroupMessageEventData,
+  type GroupNudgeInfo,
   type InteractionEventData,
   type JoinApprovalStrategy,
   type MarkdownImageItem,
   type MenuConfig,
+  type MessageScene,
   type PanelContent,
   type PanelRecord,
   type PanelScope,
@@ -834,9 +838,15 @@ export class HeadlessSimulator {
     groupOpenid: string;
     memberOpenid: string;
     memberNickname?: string;
+    username?: string;
     avatar?: string;
+    unionOpenid?: string;
+    unionGroupOpenid?: string;
     content: string;
     isAt?: boolean;
+    messageType?: number;
+    messageScene?: MessageScene;
+    nudge?: GroupNudgeInfo;
     botOwnerIsAdmin?: boolean;
   }): Promise<string> {
     const msgId = `MSG_GRP_${randomUUID().slice(0, 14)}`;
@@ -847,22 +857,30 @@ export class HeadlessSimulator {
       targetId: params.groupOpenid,
       botOwnerIsAdmin: params.botOwnerIsAdmin,
     });
+    const d: GroupMessageEventData = {
+      id: msgId,
+      content: params.content,
+      timestamp: new Date(this.clock.now()).toISOString(),
+      group_openid: params.groupOpenid,
+      ...(params.unionGroupOpenid ? { union_group_openid: params.unionGroupOpenid } : {}),
+      author: {
+        id: params.memberOpenid,
+        member_openid: params.memberOpenid,
+        username: params.username ?? params.memberNickname ?? params.memberOpenid,
+        member_nickname: params.memberNickname ?? params.username ?? params.memberOpenid,
+        avatar: params.avatar,
+        ...(params.unionOpenid ? { union_openid: params.unionOpenid } : {}),
+      },
+      ...(params.messageType !== undefined ? { message_type: params.messageType } : {}),
+      ...(params.messageScene ? { message_scene: params.messageScene } : {}),
+      ...(params.nudge ? { nudge: params.nudge } : {}),
+    };
     const payload: GatewayPayload<GroupMessageEventData> = {
       id: eventId,
       op: GatewayOpCode.Dispatch,
       s: this.seq++,
       t: params.isAt ? 'GROUP_AT_MESSAGE_CREATE' : 'GROUP_MESSAGE_CREATE',
-      d: {
-        id: msgId,
-        content: params.content,
-        timestamp: new Date(this.clock.now()).toISOString(),
-        group_openid: params.groupOpenid,
-        author: {
-          member_openid: params.memberOpenid,
-          member_nickname: params.memberNickname ?? params.memberOpenid,
-          avatar: params.avatar,
-        },
-      },
+      d,
     };
     await this.transport.emit(payload as unknown as GatewayPayload);
     return msgId;
@@ -872,8 +890,14 @@ export class HeadlessSimulator {
     groupOpenid: string;
     memberOpenid: string;
     memberNickname?: string;
+    username?: string;
     avatar?: string;
+    unionOpenid?: string;
+    unionGroupOpenid?: string;
     content: string;
+    messageType?: number;
+    messageScene?: MessageScene;
+    nudge?: GroupNudgeInfo;
     botOwnerIsAdmin?: boolean;
   }): Promise<string> {
     return this.injectGroupMessage({ ...params, isAt: true });
@@ -881,9 +905,14 @@ export class HeadlessSimulator {
 
   public async injectC2CMessage(params: {
     userOpenid: string;
+    username?: string;
     nickname?: string;
     avatar?: string;
+    unionOpenid?: string;
     content: string;
+    messageType?: number;
+    messageScene?: MessageScene;
+    nudge?: C2CNudgeInfo;
   }): Promise<string> {
     const msgId = `MSG_C2C_${randomUUID().slice(0, 14)}`;
     this.validator.registerInboundMessage({
@@ -891,24 +920,138 @@ export class HeadlessSimulator {
       scene: 'c2c',
       targetId: params.userOpenid,
     });
+    const d: C2CMessageEventData = {
+      id: msgId,
+      content: params.content,
+      timestamp: new Date(this.clock.now()).toISOString(),
+      author: {
+        id: params.userOpenid,
+        user_openid: params.userOpenid,
+        ...(params.username ? { username: params.username } : {}),
+        nickname: params.nickname ?? params.username ?? params.userOpenid,
+        avatar: params.avatar,
+        ...(params.unionOpenid ? { union_openid: params.unionOpenid } : {}),
+      },
+      ...(params.messageType !== undefined ? { message_type: params.messageType } : {}),
+      ...(params.messageScene ? { message_scene: params.messageScene } : {}),
+      ...(params.nudge ? { nudge: params.nudge } : {}),
+    };
     const payload: GatewayPayload<C2CMessageEventData> = {
       id: `evt_${randomUUID().slice(0, 12)}`,
       op: GatewayOpCode.Dispatch,
       s: this.seq++,
       t: 'C2C_MESSAGE_CREATE',
-      d: {
-        id: msgId,
-        content: params.content,
-        timestamp: new Date(this.clock.now()).toISOString(),
-        author: {
-          user_openid: params.userOpenid,
-          nickname: params.nickname ?? params.userOpenid,
-          avatar: params.avatar,
-        },
-      },
+      d,
     };
     await this.transport.emit(payload as unknown as GatewayPayload);
     return msgId;
+  }
+
+  public injectC2CNudge(params: {
+    userOpenid: string;
+    username?: string;
+    nickname?: string;
+    avatar?: string;
+    unionOpenid?: string;
+    botOpenid?: string;
+    botUsername?: string;
+    botUnionOpenid?: string;
+    action?: string;
+    content?: string;
+    toSelf?: boolean;
+  }): Promise<string> {
+    const action = params.action ?? '戳一戳';
+    const fromName = params.username ?? params.nickname ?? params.userOpenid;
+    const fromUser = {
+      id: params.userOpenid,
+      username: fromName,
+      user_openid: params.userOpenid,
+      ...(params.unionOpenid ? { union_openid: params.unionOpenid } : {}),
+    };
+    const botOpenid = params.botOpenid ?? 'BOT_SIM_OPENID';
+    const botUsername = params.botUsername ?? 'QQBot';
+    const toUser = params.toSelf
+      ? { ...fromUser }
+      : {
+          id: botOpenid,
+          username: botUsername,
+          user_openid: botOpenid,
+          ...(params.botUnionOpenid ? { union_openid: params.botUnionOpenid } : {}),
+        };
+    const content = params.content ?? (params.toSelf ? `${fromName}戳了戳自己` : `${fromName}戳了戳你`);
+    const nudge: C2CNudgeInfo = { from: fromUser, to: toUser, action };
+    return this.injectC2CMessage({
+      userOpenid: params.userOpenid,
+      username: fromName,
+      nickname: params.nickname ?? fromName,
+      avatar: params.avatar,
+      unionOpenid: params.unionOpenid,
+      content,
+      messageType: InboundMessageType.NUDGE,
+      nudge,
+    });
+  }
+
+  public injectGroupNudge(params: {
+    groupOpenid: string;
+    memberOpenid: string;
+    memberNickname?: string;
+    username?: string;
+    avatar?: string;
+    unionOpenid?: string;
+    unionGroupOpenid?: string;
+    targetMemberOpenid?: string;
+    targetUsername?: string;
+    targetNickname?: string;
+    targetUnionOpenid?: string;
+    targetIsBot?: boolean;
+    isAt?: boolean;
+    action?: string;
+    content?: string;
+    botOwnerIsAdmin?: boolean;
+  }): Promise<string> {
+    const targetIsBot = params.targetIsBot ?? true;
+    const isAt = params.isAt ?? targetIsBot;
+    const action = params.action ?? '戳一戳';
+    const fromName = params.memberNickname ?? params.username ?? params.memberOpenid;
+    const fromUser = {
+      id: params.memberOpenid,
+      username: params.username ?? fromName,
+      member_openid: params.memberOpenid,
+      member_nickname: fromName,
+      ...(params.unionOpenid ? { union_openid: params.unionOpenid } : {}),
+    };
+    const targetOpenid = params.targetMemberOpenid ?? (targetIsBot ? 'BOT_SIM_MEMBER_OPENID' : 'MEMBER_SIM_TARGET');
+    const targetName =
+      params.targetNickname ?? params.targetUsername ?? (targetIsBot ? 'QQBot' : targetOpenid);
+    const toUser = {
+      id: targetOpenid,
+      username: params.targetUsername ?? targetName,
+      member_openid: targetOpenid,
+      member_nickname: targetName,
+      bot: targetIsBot,
+      is_you: targetIsBot,
+      ...(params.targetUnionOpenid ? { union_openid: params.targetUnionOpenid } : {}),
+    };
+    const isSelfPoke = !targetIsBot && targetOpenid === params.memberOpenid;
+    const content =
+      params.content ??
+      (targetIsBot ? `${fromName}戳了戳你` : isSelfPoke ? `${fromName}戳了戳自己` : `${fromName}戳了戳${targetName}`);
+    const nudge: GroupNudgeInfo = { from: fromUser, to: toUser, action };
+    return this.injectGroupMessage({
+      groupOpenid: params.groupOpenid,
+      memberOpenid: params.memberOpenid,
+      memberNickname: fromName,
+      username: params.username ?? fromName,
+      avatar: params.avatar,
+      unionOpenid: params.unionOpenid,
+      unionGroupOpenid: params.unionGroupOpenid,
+      content,
+      isAt,
+      messageType: InboundMessageType.NUDGE,
+      nudge,
+      botOwnerIsAdmin: params.botOwnerIsAdmin,
+    });
   }
 
   public async injectFriendAdd(params: { userOpenid: string; nickname?: string; avatar?: string }): Promise<string> {
